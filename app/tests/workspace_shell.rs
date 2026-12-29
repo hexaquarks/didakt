@@ -2729,6 +2729,81 @@ fn keybindings_search_supports_word_order_editing_and_recovery() {
 }
 
 #[test]
+fn chat_level_picker_preserves_the_draft_on_cancel_and_selection() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("Unsent question".into()));
+
+    for choice in ["Cancel", "Expert"] {
+        let chat = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &chat, "Ctrl-x a");
+
+        let actions = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &actions, "Change explanation level");
+
+        let picker = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &picker, choice);
+
+        let restored = text(&draw(&workspace, COLUMNS, ROWS));
+        assert!(restored.contains("Unsent question"), "{restored}");
+        assert!(!restored.contains("Explanation level for this chat"));
+        assert!(!workspace.assistant_reply_pending());
+    }
+
+    prefix(&mut workspace, 'd');
+    let stepped = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(stepped.contains("Explanation level: Advanced"), "{stepped}");
+    assert!(stepped.contains("Unsent question"));
+}
+
+#[test]
+fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("/lev".into()));
+
+    let split = text(&draw(&workspace, COLUMNS, ROWS));
+    let (_, after_dismiss) = split.split_once("Dismiss").unwrap();
+    assert!(after_dismiss.lines().next().unwrap().contains("Actions"));
+
+    prefix(&mut workspace, 'z');
+    let chat = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &chat, "Ctrl-x a");
+    let actions = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &actions, "Complete command");
+
+    let completed = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(
+        completed
+            .lines()
+            .any(|line| line.contains("› /level") && !line.contains("Choose explanation level")),
+        "{completed}"
+    );
+    assert!(!completed.contains("Explanation level for this chat"));
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Explanation level for this chat"));
+}
+
+#[test]
+fn global_keybindings_opens_workspace_actions_without_leaking_other_shortcuts() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '?');
+    prefix(&mut workspace, 'q');
+    assert!(!workspace.quit_confirmed());
+
+    prefix(&mut workspace, '/');
+    let actions = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(actions.contains("Reset pane sizes"), "{actions}");
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Search commands or shortcuts"));
+}
+
+#[test]
 fn chat_commands_can_be_chosen_entirely_by_mouse() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());

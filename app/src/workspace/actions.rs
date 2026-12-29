@@ -62,6 +62,8 @@ pub(super) enum Command {
     RecoverDraft,
     ExplainPage,
     ChatCommands,
+    CompleteCommand,
+    ChangeLevel,
     ClearDraft,
     Cite,
     SaveToLibrary,
@@ -102,6 +104,8 @@ impl Command {
             Self::RecoverDraft => "Keep a recovery copy",
             Self::ExplainPage => "Explain current PDF page",
             Self::ChatCommands => "Chat commands",
+            Self::CompleteCommand => "Complete command",
+            Self::ChangeLevel => "Change explanation level",
             Self::ClearDraft => "Clear draft",
             Self::Cite => "Cite…",
             Self::InsertSource => "Insert source",
@@ -608,6 +612,16 @@ impl Workspace {
             (Command::ChatCommands, Source::ReaderChat) if !self.assistant.has_draft() => {
                 self.handle_assistant_key(KeyCode::Char('/').into());
             }
+            (Command::CompleteCommand, Source::ReaderChat)
+                if self.assistant.command_suggestions_open() =>
+            {
+                self.handle_assistant_key(KeyCode::Tab.into());
+            }
+            (Command::ChangeLevel, Source::ReaderChat) if !self.assistant.is_pending() => {
+                self.choice_picker = Some(super::choice_picker::Picker::explanation_level(
+                    &self.assistant,
+                ));
+            }
             (Command::ClearDraft, Source::ReaderChat) if !self.assistant.is_pending() => {
                 self.handle_assistant_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
             }
@@ -763,6 +777,10 @@ impl Workspace {
         if matches!(source, Source::ReaderChat) && !self.assistant.is_pending() {
             commands.push(Command::ExplainPage);
             if self.assistant.has_draft() {
+                if self.assistant.command_suggestions_open() {
+                    commands.push(Command::CompleteCommand);
+                }
+                commands.push(Command::ChangeLevel);
                 commands.push(Command::ClearDraft);
             } else {
                 commands.push(Command::ChatCommands);

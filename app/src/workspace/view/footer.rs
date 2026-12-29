@@ -1516,7 +1516,8 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
     let dismiss = StatusCommand::Key(KeyCode::Esc);
     let select = StatusCommand::SubmitChat;
     let bindings = [("Enter", "Select"), ("Esc", "Dismiss")];
-    if footer.fits_width(theme::shortcuts(&bindings).width()) {
+    let actions_width = footer.gap + "Actions".len();
+    if footer.fits_width(theme::shortcuts(&bindings).width() + actions_width) {
         footer.shortcut(select, "Enter", "Select");
         footer.shortcut(dismiss, "Esc", "Dismiss");
     } else {

@@ -131,6 +131,7 @@ impl Workspace {
         self.dismiss_tab_menu();
 
         if let Some(help) = &mut self.shortcuts {
+            self.prefix.cancel();
             let handled = help.paste(&text);
             text.zeroize();
             return handled;
@@ -334,6 +335,20 @@ impl Workspace {
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
+            if self.settings.is_none() {
+                match self.prefix.handle(key) {
+                    PrefixInput::Action(KeyCode::Char('/')) => {
+                        self.shortcuts = None;
+                        self.open_workspace_actions();
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pending | PrefixInput::Action(_) => {
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pass => {}
+                }
+            }
+
             if help.handle(Event::Key(key), self.screen.get()) {
                 self.shortcuts = None;
             }
