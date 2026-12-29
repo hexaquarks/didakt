@@ -283,6 +283,36 @@ mod tests {
     }
 
     #[test]
+    fn tab_reveals_links_and_enter_opens_or_copies_the_selection() {
+        let mut dialog = link_dialog();
+        let mut graphics = PageGraphics::default();
+        graphics.hold_clipboard_writes();
+        let enter = Event::Key(KeyCode::Enter.into());
+
+        for (key, expected) in [
+            (KeyCode::Tab, dialog.paper.id.source_url()),
+            (KeyCode::BackTab, dialog.doi_link.clone().unwrap()),
+        ] {
+            dialog.handle(Event::Key(key.into()), &mut graphics);
+            let visible = draw(&dialog, 48, 12);
+            assert!(visible.contains(if key == KeyCode::Tab {
+                "2611.34934"
+            } else {
+                "10.1234"
+            }));
+            dialog.handle(enter.clone(), &mut graphics);
+            assert!(dialog.poll(Instant::now()));
+            assert_eq!(dialog.opened.take(), Some(expected));
+        }
+
+        let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        dialog.handle(Event::Key(select), &mut graphics);
+        dialog.handle(enter, &mut graphics);
+        assert_eq!(graphics.take_clipboard_writes().len(), 1);
+        assert!(!dialog.poll(Instant::now()));
+    }
+
+    #[test]
     fn selecting_or_cancelling_a_link_never_opens_it() {
         let mut dialog = link_dialog();
         let mut graphics = PageGraphics::default();

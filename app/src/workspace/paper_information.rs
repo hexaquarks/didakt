@@ -42,6 +42,7 @@ pub(super) struct Dialog {
     summary: String,
     availability: String,
     details: Vec<Detail>,
+    focused_link: Option<usize>,
     pressed_link: Option<(Position, String)>,
     pending_link: Option<(Instant, String)>,
     launch: Option<JoinHandle<io::Result<()>>>,
@@ -92,6 +93,7 @@ impl Dialog {
                 .join("\n"),
             availability: availability.to_owned(),
             details: Vec::new(),
+            focused_link: None,
             pressed_link: None,
             pending_link: None,
             launch: None,
@@ -305,8 +307,17 @@ impl Dialog {
         if reflow && let Some(row) = self.selection.cursor_row(&layout) {
             start = row.saturating_sub(page / 2).min(self.limit.get());
         }
+        if let Some((range, _)) = self.focused_link.and_then(|index| layout.links.get(index))
+            && let Some(first) = layout.glyphs.get(range.start)
+        {
+            let last = layout.glyphs[range.end - 1].row;
+            start = start
+                .max((last + 1).saturating_sub(page))
+                .min(first.row)
+                .min(self.limit.get());
+        }
         self.scroll.set(start);
-        layout.draw(frame, start, selected);
+        layout.draw(frame, start, selected, self.focused_link);
         drop(layout);
         self.scrollbar
             .borrow_mut()
@@ -420,6 +431,38 @@ impl Dialog {
         close
     }
 
+    fn navigate_links(&mut self, key: crossterm::event::KeyEvent) -> bool {
+        let links = &self.layout.get_mut().links;
+        if self.selection.active || links.is_empty() {
+            return false;
+        }
+
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            let reverse =
+                key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
+            let count = links.len();
+            self.focused_link = Some(if reverse {
+                (self.focused_link.unwrap_or(0) + count - 1) % count
+            } else {
+                self.focused_link.map_or(0, |index| (index + 1) % count)
+            });
+            return true;
+        }
+
+        if key.code == KeyCode::Enter
+            && key.modifiers.is_empty()
+            && let Some((_, url)) = self.focused_link.and_then(|index| links.get(index))
+        {
+            if self.launch.is_none() {
+                self.link_failed = false;
+                self.pending_link = Some((Instant::now(), url.clone()));
+            }
+            return true;
+        }
+        self.focused_link = None;
+        false
+    }
+
     fn release_link(&mut self, point: Position, start: usize) {
         let layout = self.layout.get_mut();
         if let Some((pressed, url)) = self.pressed_link.take()
@@ -471,6 +514,9 @@ impl Dialog {
         let next = match event {
             Event::Key(key) => {
                 self.cancel_drag();
+                if self.navigate_links(key) {
+                    return false;
+                }
                 if self.move_selection(key) {
                     self.text_requested = false;
                     return false;
@@ -501,6 +547,7 @@ impl Dialog {
             Event::Mouse(mouse) => {
                 let point = Position::new(mouse.column, mouse.row);
                 if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
+                    self.focused_link = None;
                     self.pending_link = None;
                     self.pressed_link = None;
                 }

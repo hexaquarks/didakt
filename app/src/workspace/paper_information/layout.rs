@@ -29,7 +29,7 @@ pub(super) struct Layout {
     pub glyphs: Vec<Glyph>,
     divider: Option<(u16, usize)>,
     rule: Option<usize>,
-    links: Vec<(Range<usize>, String)>,
+    pub links: Vec<(Range<usize>, String)>,
     labels: Vec<(u16, usize, String)>,
 }
 
@@ -125,7 +125,9 @@ impl Layout {
                 details_row =
                     layout.add(value, details_x, details_row + 1, SIDEBAR_WIDTH, style) + 1;
             }
-            if let Some(url) = &detail.link {
+            if let Some(url) = &detail.link
+                && first < layout.glyphs.len()
+            {
                 layout.links.push((first..layout.glyphs.len(), url.clone()));
             }
         }
@@ -193,7 +195,13 @@ impl Layout {
         start
     }
 
-    pub fn draw(&self, frame: &mut Frame, start: usize, selected: Option<Range<usize>>) {
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        start: usize,
+        selected: Option<Range<usize>>,
+        focused: Option<usize>,
+    ) {
         let area = self.area;
         if area.is_empty() {
             return;
@@ -225,6 +233,7 @@ impl Layout {
                 );
             }
         }
+        let link = focused.and_then(|index| self.links.get(index));
         for (index, glyph) in self.glyphs.iter().enumerate() {
             let offset = self.offset(glyph.x, glyph.row, start);
             if let Some(line) = glyph
@@ -234,6 +243,9 @@ impl Layout {
                 && glyph.x + glyph.width <= area.width
             {
                 let mut style = glyph.style;
+                if link.is_some_and(|(range, _)| range.contains(&index)) {
+                    style = style.patch(theme::selected_control(theme::TEXT));
+                }
                 if selected
                     .as_ref()
                     .is_some_and(|range| range.contains(&index))
