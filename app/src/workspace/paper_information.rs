@@ -3,7 +3,12 @@ mod selection;
 
 use layout::Layout;
 use selection::Selection;
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    thread::JoinHandle,
+    time::Instant,
+};
 
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
@@ -24,13 +29,25 @@ const HEIGHT: u16 = 36;
 const WHEEL_ROWS: usize = 3;
 const SPACIOUS_ROWS: u16 = 20;
 
+struct Detail {
+    label: String,
+    value: String,
+    link: Option<String>,
+}
+
 pub(super) struct Dialog {
     pub(super) paper: Paper,
     title: String,
     authors: String,
     summary: String,
     availability: String,
-    details: Vec<(String, String)>,
+    details: Vec<Detail>,
+    pressed_link: Option<(Position, String)>,
+    pending_link: Option<(Instant, String)>,
+    launch: Option<JoinHandle<io::Result<()>>>,
+    link_failed: bool,
+    #[cfg(test)]
+    opened: Option<String>,
     layout: RefCell<Layout>,
     selection: Selection,
     pub(super) copy_text: Cell<Rect>,
@@ -75,6 +92,12 @@ impl Dialog {
                 .join("\n"),
             availability: availability.to_owned(),
             details: Vec::new(),
+            pressed_link: None,
+            pending_link: None,
+            launch: None,
+            link_failed: false,
+            #[cfg(test)]
+            opened: None,
             layout: RefCell::default(),
             selection: Selection::default(),
             copy_text: Cell::default(),
@@ -134,7 +157,7 @@ impl Dialog {
         {
             dialog.detail("◷ Indexed", &indexed.date().to_string());
         }
-        dialog.detail("↗ Source", &source);
+        dialog.link_detail("↗ Source", &source, Some(paper.id.source_url()));
         if let Some(publication) = &paper.publication {
             dialog.publication(publication);
         }
@@ -191,14 +214,22 @@ impl Dialog {
 
         self.doi_link = publication.doi.as_deref().and_then(doi_link);
         if let Some(doi) = present(&publication.doi) {
-            self.detail("# DOI", doi);
+            self.link_detail("# DOI", doi, self.doi_link.clone());
         }
     }
 
     fn detail(&mut self, label: &str, value: &str) {
+        self.link_detail(label, value, None);
+    }
+
+    fn link_detail(&mut self, label: &str, value: &str, link: Option<String>) {
         let text = search_paste(value);
         if !text.is_empty() {
-            self.details.push((label.to_owned(), text));
+            self.details.push(Detail {
+                label: label.to_owned(),
+                value: text,
+                link: link.filter(|url| url.starts_with("https://")),
+            });
             self.layout.get_mut().bounds = Rect::default();
         }
     }
@@ -250,7 +281,12 @@ impl Dialog {
             Constraint::Length(max_height - unused as u16),
         );
         self.area.set(area);
-        theme::draw_dialog(frame, area, "Paper information");
+        let heading = if self.link_failed {
+            "Paper information — Could not open link"
+        } else {
+            "Paper information"
+        };
+        theme::draw_dialog(frame, area, heading);
 
         let [content, rule, footer] =
             view::shortcut_rows(view::dialog_content(area), footer_rows, 1);
@@ -384,7 +420,47 @@ impl Dialog {
         close
     }
 
+    fn release_link(&mut self, point: Position, start: usize) {
+        let layout = self.layout.get_mut();
+        if let Some((pressed, url)) = self.pressed_link.take()
+            && pressed == point
+            && let Some(index) = layout.hit(point, start, false)
+            && layout.link_at(index) == Some(url.as_str())
+        {
+            // A second click within this interval selects a word instead.
+            self.pending_link = Some((Instant::now() + selection::CLICK_INTERVAL, url));
+        }
+    }
+
+    pub(super) fn poll(&mut self, now: Instant) -> bool {
+        if self.launch.as_ref().is_some_and(JoinHandle::is_finished) {
+            let launch = self.launch.take().expect("finished link launch");
+            self.link_failed = !matches!(launch.join(), Ok(Ok(())));
+            return true;
+        }
+
+        if self
+            .pending_link
+            .as_ref()
+            .is_some_and(|(deadline, _)| now >= *deadline)
+        {
+            let (_, url) = self.pending_link.take().expect("pending link");
+            #[cfg(test)]
+            {
+                self.opened = Some(url);
+            }
+            #[cfg(not(test))]
+            {
+                self.launch = Some(open::that_in_background(url));
+            }
+            return true;
+        }
+        self.scroll_drag(now)
+    }
+
     pub(super) fn cancel_drag(&mut self) {
+        self.pressed_link = None;
+        self.pending_link = None;
         self.selection.drag = None;
         self.scrollbar.get_mut().cancel_drag();
     }
@@ -424,6 +500,10 @@ impl Dialog {
             }
             Event::Mouse(mouse) => {
                 let point = Position::new(mouse.column, mouse.row);
+                if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
+                    self.pending_link = None;
+                    self.pressed_link = None;
+                }
                 if self.selection.drag.is_some()
                     && matches!(
                         mouse.kind,
@@ -437,6 +517,9 @@ impl Dialog {
                     }
                     if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
                         self.selection.drag = None;
+                        if mouse.modifiers.is_empty() {
+                            self.release_link(point, start);
+                        }
                         if self.auto_copy && self.layout.get_mut().area.contains(point) {
                             self.copy_selected(graphics);
                         }
@@ -467,7 +550,17 @@ impl Dialog {
                             let layout = self.layout.get_mut();
                             self.text_requested = false;
                             if let Some(index) = layout.hit(point, start, false) {
+                                let clearing = self.selection.active;
                                 self.selection.press(layout, index, point);
+                                if !clearing
+                                    && !self.selection.active
+                                    && mouse.modifiers.is_empty()
+                                    && self.launch.is_none()
+                                    && let Some(url) = layout.link_at(index)
+                                {
+                                    self.pressed_link = Some((point, url.to_owned()));
+                                    self.link_failed = false;
+                                }
                             } else {
                                 self.selection = Selection::default();
                             }

@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Dialog, layout::Layout};
 
-const CLICK_INTERVAL: Duration = Duration::from_millis(450);
+pub(super) const CLICK_INTERVAL: Duration = Duration::from_millis(450);
 const SCROLL_INTERVAL: Duration = Duration::from_millis(65);
 
 #[derive(Default)]
@@ -224,6 +224,97 @@ mod tests {
             row: point.y,
             modifiers: KeyModifiers::NONE,
         })
+    }
+
+    fn link_dialog() -> Dialog {
+        let mut paper = paper();
+        paper.title = "Link test".into();
+        paper.summary = "An abstract".into();
+        paper.publication = Some(Box::new(crate::paper::Publication {
+            doi: Some("10.1234/long-reference-wrapping-onto-another-line".into()),
+            ..Default::default()
+        }));
+        let dialog = Dialog::with_availability(&paper, "PDF available");
+        draw(&dialog, 144, 43);
+        dialog
+    }
+
+    fn position(dialog: &Dialog, text: &str) -> Position {
+        let layout = dialog.layout.borrow();
+        let offset = layout.text.find(text).unwrap();
+        let glyph = layout
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.bytes.start == offset)
+            .unwrap();
+        Position::new(layout.area.x + glyph.x, layout.area.y + glyph.row as u16)
+    }
+
+    fn tap(dialog: &mut Dialog, graphics: &mut PageGraphics, point: Position) {
+        dialog.handle(
+            click(point, MouseEventKind::Down(MouseButton::Left)),
+            graphics,
+        );
+        dialog.handle(
+            click(point, MouseEventKind::Up(MouseButton::Left)),
+            graphics,
+        );
+    }
+
+    #[test]
+    fn source_and_wrapped_doi_open_only_on_a_completed_click() {
+        let mut dialog = link_dialog();
+        let mut graphics = PageGraphics::default();
+        graphics.hold_clipboard_writes();
+        let source = position(&dialog, "2611.34934");
+        let doi = position(&dialog, "another-line");
+        tap(&mut dialog, &mut graphics, source);
+        assert!(dialog.opened.is_none());
+        assert!(dialog.poll(Instant::now() + CLICK_INTERVAL));
+        assert_eq!(dialog.opened.take(), Some(dialog.paper.id.source_url()));
+
+        tap(&mut dialog, &mut graphics, doi);
+        assert!(dialog.poll(Instant::now() + CLICK_INTERVAL));
+        assert_eq!(
+            dialog.opened.take().as_deref(),
+            Some("https://doi.org/10.1234/long-reference-wrapping-onto-another-line")
+        );
+        assert!(graphics.take_clipboard_writes().is_empty());
+    }
+
+    #[test]
+    fn selecting_or_cancelling_a_link_never_opens_it() {
+        let mut dialog = link_dialog();
+        let mut graphics = PageGraphics::default();
+        graphics.hold_clipboard_writes();
+        dialog.auto_copy = true;
+        let source = position(&dialog, "2611.34934");
+        let doi = position(&dialog, "long-reference");
+        tap(&mut dialog, &mut graphics, source);
+        dialog.cancel_drag();
+        assert!(!dialog.poll(Instant::now() + CLICK_INTERVAL));
+
+        tap(&mut dialog, &mut graphics, doi);
+        tap(&mut dialog, &mut graphics, doi);
+        assert!(!dialog.poll(Instant::now() + CLICK_INTERVAL));
+        assert_eq!(graphics.take_clipboard_writes(), ["long"]);
+
+        let end = position(&dialog, "34934");
+        dialog.handle(
+            click(source, MouseEventKind::Down(MouseButton::Left)),
+            &mut graphics,
+        );
+        dialog.handle(
+            click(end, MouseEventKind::Drag(MouseButton::Left)),
+            &mut graphics,
+        );
+        dialog.handle(
+            click(end, MouseEventKind::Up(MouseButton::Left)),
+            &mut graphics,
+        );
+        assert_eq!(graphics.take_clipboard_writes(), ["2611.3"]);
+        assert!(!dialog.poll(Instant::now() + CLICK_INTERVAL));
+        assert!(dialog.opened.is_none());
     }
 
     #[test]

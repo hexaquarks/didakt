@@ -588,7 +588,9 @@ test('paper details show the abstract and copy the reference link', async ({ pag
     await page.locator('.paper-title button').first().press('Enter');
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Abstract' })).toBeVisible();
-    await expect(dialog).toContainText('Europe PMC PMC3966847');
+    const source = dialog.getByRole('link', { name: 'Europe PMC PMC3966847' });
+    await expect(source).toHaveAttribute('href', 'https://europepmc.org/article/PMC/PMC3966847');
+    await expect(source).toHaveAttribute('target', '_blank');
     await expect(dialog).toContainText('2014-03-26');
     await expect(dialog.locator('.summary')).toHaveCSS('user-select', 'text');
     await expect.poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);

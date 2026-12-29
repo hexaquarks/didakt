@@ -29,6 +29,7 @@ pub(super) struct Layout {
     pub glyphs: Vec<Glyph>,
     divider: Option<(u16, usize)>,
     rule: Option<usize>,
+    links: Vec<(Range<usize>, String)>,
     labels: Vec<(u16, usize, String)>,
 }
 
@@ -96,7 +97,15 @@ impl Layout {
             }
         }
 
-        for (label, value) in &dialog.details {
+        for detail in &dialog.details {
+            let label = &detail.label;
+            let value = &detail.value;
+            let first = layout.glyphs.len();
+            let style = if detail.link.is_some() {
+                normal.fg(theme::TEAL).underlined()
+            } else {
+                normal
+            };
             if compact || !split {
                 let remaining = (width - details_x).saturating_sub(label.cell_width() + 2);
                 let inline =
@@ -109,12 +118,15 @@ impl Layout {
                     details_x + offset,
                     details_row,
                     width - details_x - offset,
-                    normal,
+                    style,
                 );
             } else {
                 layout.labels.push((details_x, details_row, label.clone()));
                 details_row =
-                    layout.add(value, details_x, details_row + 1, SIDEBAR_WIDTH, normal) + 1;
+                    layout.add(value, details_x, details_row + 1, SIDEBAR_WIDTH, style) + 1;
+            }
+            if let Some(url) = &detail.link {
+                layout.links.push((first..layout.glyphs.len(), url.clone()));
             }
         }
         layout.sidebar_end = details_row;
@@ -236,6 +248,13 @@ impl Layout {
                 );
             }
         }
+    }
+
+    pub fn link_at(&self, index: usize) -> Option<&str> {
+        self.links
+            .iter()
+            .find(|(range, _)| range.contains(&index))
+            .map(|(_, url)| url.as_str())
     }
 
     pub fn hit(&self, point: Position, start: usize, nearest: bool) -> Option<usize> {

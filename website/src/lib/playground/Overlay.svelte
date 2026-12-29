@@ -540,7 +540,20 @@
                     <dt>◷ Published</dt>
                     <dd>{paper.sample ? paper.year : paper.published}</dd>
                     <dt>↗ Source</dt>
-                    <dd>{paper.sample ? 'Fictional sample' : 'Europe PMC ' + paper.pmcid}</dd>
+                    <dd>
+                        {#if paper.sample}
+                            Fictional sample
+                        {:else}
+                            <a
+                                href={'https://europepmc.org/article/PMC/' + paper.pmcid}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Europe PMC {paper.pmcid}
+                                <ArrowUpRight size={14} />
+                            </a>
+                        {/if}
+                    </dd>
                     {#if !paper.sample}
                         <dt>▤ Venue</dt>
                         <dd>PLOS ONE {paper.issue}</dd>
