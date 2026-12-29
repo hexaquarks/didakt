@@ -174,6 +174,10 @@ impl Workspace {
         if !id.has_pdf()
             || crate::paper_files::file_stem(&id).is_err()
             || self.tabs.parked.contains_key(&id)
+            || self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.paper.id == id)
         {
             return;
         }
@@ -223,17 +227,18 @@ impl Workspace {
             .is_some_and(|session| session.pending.is_some())
     }
 
-    pub(in crate::workspace) fn cancel_pending_session(&mut self) {
-        // A slow catalog must not replace work the user has already started.
-        if self.session_pending() {
-            self.session = None;
+    pub(in crate::workspace) fn session_input(&mut self) {
+        self.discovery.preview.get_mut().local_only = false;
+        if let Some(session) = &mut self.session {
+            session.interacted = true;
         }
     }
 
     pub(in crate::workspace) fn remember_tab_memberships(&mut self) {
+        let created = std::mem::take(&mut self.dashboard.new_bookmarks);
         for tab in &mut self.tabs.order {
-            // Keep the original identity even after the bookmark is removed.
-            if tab.save_id.is_none() {
+            // Only a local save can replace the original membership of a removed paper.
+            if tab.save_id.is_none() || created.contains(&tab.id) {
                 tab.save_id = self
                     .dashboard
                     .saved()
@@ -248,19 +253,24 @@ impl Workspace {
             return;
         }
 
-        let Some(checkpoint) = self
-            .session
-            .as_mut()
-            .and_then(|session| session.pending.take())
-        else {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(checkpoint) = session.pending.take() else {
             return;
         };
 
+        let keep_current_view = session.interacted;
         self.dashboard.take_initial_empty();
         for tab in checkpoint.tabs {
             self.restore_tab(tab);
         }
         self.tabs.order.sort_by_key(|tab| !tab.pinned);
+
+        // A slow catalog must not take focus away from work already in progress.
+        if keep_current_view {
+            return;
+        }
 
         if let Some(id) = checkpoint.active {
             if !self.tabs.contains_parked(&id) {
@@ -271,6 +281,8 @@ impl Workspace {
             }
             self.resume_parked_reader(&id);
         } else {
+            self.discovery.preview.get_mut().local_only =
+                matches!(checkpoint.view, View::Browse { .. } | View::Inbox);
             self.restore_view(checkpoint.view);
             if let Some(id) = checkpoint.note
                 && self.dashboard.note_summaries.contains_key(&id)
@@ -327,7 +339,7 @@ impl Workspace {
         self.sidebar.select_destination(destination);
         match destination {
             Destination::Saved => {}
-            Destination::Inbox => self.restore_inbox_origin(),
+            Destination::Inbox => self.open_local_inbox(),
             _ => self.apply_sidebar_action(sidebar::Action::Navigate(destination)),
         }
     }

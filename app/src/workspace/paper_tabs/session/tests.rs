@@ -262,3 +262,104 @@ fn session_uses_current_settings_and_existing_note_without_copying_the_draft() {
         quit(app);
     }
 }
+
+#[test]
+fn session_keeps_early_navigation_and_allows_later_saves() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let mut app = launch(root);
+    app.open(cached(root, 1));
+    wait_for(&mut app, |app| app.active_document().is_some());
+    quit(app);
+
+    let mut app = Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+    app.session_input();
+    app.show_reading_queue();
+    wait_for(&mut app, |app| !app.session_pending());
+    assert!(app.destination == Destination::ReadingQueue);
+    assert_eq!(app.tabs.order.len(), 1);
+    quit(app);
+
+    let app = launch(root);
+    assert!(app.destination == Destination::ReadingQueue);
+    assert!(app.reader.is_none());
+    assert_eq!(app.tabs.order.len(), 1);
+}
+
+#[test]
+fn session_reopens_a_bookmark_explicitly_created_again_here() {
+    use crate::workspace::research::RemovalConsent;
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let paper = cached(root, 1);
+    Library::new(root.join("library"))
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+    let mut app = launch(root);
+    app.open(paper.clone());
+    wait_for(&mut app, |app| app.active_document().is_some());
+
+    let original = app.dashboard.saved().record(&paper.id).unwrap();
+    let consent = RemovalConsent::new(original, Default::default());
+    app.dashboard.remove(paper.id.clone(), consent);
+    wait_for(&mut app, |app| app.dashboard.saved_count() == 0);
+    app.dashboard
+        .save(paper.clone(), ReadingPosition::default());
+    wait_for(&mut app, |app| app.dashboard.saved_count() == 1);
+    quit(app);
+
+    let mut app = launch(root);
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.active_document().unwrap().0.id, paper.id);
+}
+
+#[test]
+fn session_recovers_from_oversized_input_and_preserves_the_last_readable_save() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let directory = root.join("library/workspace");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("session.json");
+    let oversized = 16 * 1024 * 1024 + 1;
+    fs::File::create(&path).unwrap().set_len(oversized).unwrap();
+
+    let mut app = launch(root);
+    app.show_reading_queue();
+    quit(app);
+    let mut app = launch(root);
+    assert!(app.destination == Destination::ReadingQueue);
+
+    let mut paper = cached(root, 1);
+    paper.summary = "s".repeat(oversized as usize);
+    app.open(paper);
+    assert!(app.save_session().is_err());
+    assert!(launch(root).destination == Destination::ReadingQueue);
+}
+
+#[test]
+fn session_restores_local_inbox_rows_without_acknowledging_arrivals() {
+    use crate::arxiv::{CoverageCompletion, CoverageResult};
+
+    let mut app = Workspace::default();
+    let now = time::OffsetDateTime::now_utc();
+    let subject = "astro-ph.GA";
+    let state = &mut app.inbox.state;
+    state.follow(subject, now - time::Duration::days(1));
+    let request = state.refresh_request(subject, now).unwrap();
+    let mut papers =
+        crate::arxiv::parse_feed(include_str!("../../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap();
+    papers[0].published_at = Some(now);
+
+    let completion = CoverageCompletion {
+        request,
+        result: CoverageResult::Complete(papers),
+    };
+    state.apply(completion, now);
+    let before = serde_json::to_value(&app.inbox.state).unwrap();
+
+    app.restore_view(View::Inbox);
+    assert!(app.selected_inbox_paper().is_some());
+    assert_eq!(serde_json::to_value(&app.inbox.state).unwrap(), before);
+}

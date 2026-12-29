@@ -35,8 +35,7 @@ impl Workspace {
         self.discovery.close_details();
         self.reader_origin = None;
         self.reset_reader();
-        self.restore_inbox_origin();
-        self.inbox.view.open(&self.inbox.state);
+        self.open_local_inbox();
         self.inbox.acknowledge_visible_arrivals();
         self.inbox.refresh(false);
     }
@@ -205,6 +204,11 @@ impl Workspace {
         }
 
         self.start_reader(paper, ReaderOrigin::Inbox);
+    }
+
+    pub(in crate::workspace) fn open_local_inbox(&mut self) {
+        self.restore_inbox_origin();
+        self.inbox.view.open(&self.inbox.state);
     }
 
     pub(in crate::workspace) fn restore_inbox_origin(&mut self) {

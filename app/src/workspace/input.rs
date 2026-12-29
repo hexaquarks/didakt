@@ -113,7 +113,7 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
-        self.cancel_pending_session();
+        self.session_input();
         if self.confirmation.is_some() {
             text.zeroize();
             return false;
@@ -246,7 +246,7 @@ impl Workspace {
         if key.kind == KeyEventKind::Release {
             return ControlFlow::Continue(());
         }
-        self.cancel_pending_session();
+        self.session_input();
 
         if let Some(dialog) = &mut self.zotero {
             if dialog.key(key, &self.dashboard) {
@@ -909,7 +909,7 @@ impl Workspace {
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if mouse.kind != MouseEventKind::Moved {
-            self.cancel_pending_session();
+            self.session_input();
         }
 
         // A resize can arrive before the next frame recalculates modal hit targets.

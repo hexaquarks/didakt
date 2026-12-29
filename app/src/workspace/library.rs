@@ -84,6 +84,7 @@ pub(super) struct Dashboard {
     saved: SavedPapers,
     pub(super) queue: QueueView,
     project_replies: Vec<ProjectReply>,
+    pub(super) new_bookmarks: Vec<PaperId>,
     browser: Browser,
     restore_bookmark: Option<Bookmark>,
     search: Option<Box<Search<SearchOrigin>>>,
@@ -916,8 +917,11 @@ impl Dashboard {
         self.saved.insert(record);
         self.refresh_browser();
 
-        if outcome.created && self.queue.is_finished(&id) {
-            self.queue_job(QueueJob::Refresh);
+        if outcome.created {
+            self.new_bookmarks.push(id.clone());
+            if self.queue.is_finished(&id) {
+                self.queue_job(QueueJob::Refresh);
+            }
         }
 
         // Only visits during this save can start new coverage. Failed writes belong to the old bookmark.
