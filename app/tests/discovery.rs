@@ -4072,7 +4072,13 @@ fn find_label(buffer: &Buffer, label: &str) -> Position {
     let length = label.chars().count() as u16;
 
     // The “+ Browse papers” tab is separate from the Browse heading and sidebar destination.
-    let skip_tabs = usize::from(label == "Browse");
+    let skip_tabs = if label != "Browse" {
+        0
+    } else if buffer.area.width >= 100 && buffer.area.height >= 32 {
+        2
+    } else {
+        1
+    };
     for row in buffer.area.rows().skip(skip_tabs) {
         for x in row.left()..=row.right().saturating_sub(length) {
             let matches = (x..x + length)

@@ -3180,7 +3180,13 @@ fn dashboard_label(workspace: &Workspace, screen: Rect, label: &str) -> Position
         screen
     };
 
-    let list = Rect::new(content.x, 1, content.width, content.height - 1);
+    // Keep paper titles in the tab strip out of dashboard hit testing.
+    let top = if screen.width >= 100 && screen.height >= 32 {
+        2
+    } else {
+        1
+    };
+    let list = Rect::new(content.x, top, content.width, content.height - top);
     label_in(workspace, screen, list, label)
 }
 
