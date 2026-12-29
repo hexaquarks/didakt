@@ -973,8 +973,13 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter, available: usi
         for (command, key, label) in recovery {
             footer.shortcut(command, key, label);
         }
-        if queue.can_browse_saved() {
-            footer.shortcut(enter, "Enter", "Browse saved papers");
+        if queue.can_browse() {
+            let label = if dashboard.empty() {
+                "Find papers"
+            } else {
+                "Browse saved papers"
+            };
+            footer.shortcut(enter, "Enter", label);
         }
         return;
     };

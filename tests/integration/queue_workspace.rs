@@ -22,6 +22,22 @@ const DEADLINE: Duration = Duration::from_secs(8);
 const PDF: &[u8] = include_bytes!("../fixtures/raster-retention.pdf");
 
 #[test]
+fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    let start = wait(&mut workspace, "Choose a subject or search papers");
+    click(&mut workspace, &start, "Reading queue", WIDTH, HEIGHT);
+
+    let queue = wait(&mut workspace, "No papers in the reading queue");
+    assert!(queue.contains("Enter  Find papers"), "{queue}");
+    key(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, "Choose a subject or search papers");
+    assert!(workspace.take_discovery_update().is_none());
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "No papers in the reading queue");
+}
+
+#[test]
 fn queue_filter_keeps_actions_on_visible_editions_and_clear_restores_order() {
     let profile = Profile::new();
     let first = profile.save_and_queue("2611.23001", "Hidden first", 1, false);

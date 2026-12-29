@@ -627,13 +627,120 @@ fn seed_browse_favorites(library: &std::path::Path) {
 }
 
 #[test]
+fn idle_browse_searches_from_enter_or_an_explicit_question() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    let idle = render(&workspace, 144, 43);
+    assert!(idle.contains("Search papers by topic or title"), "{idle}");
+    assert!(idle.contains("Suggested searches"), "{idle}");
+    assert!(workspace.take_discovery_update().is_none());
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("unsubmitted".into()));
+    let editing = render(&workspace, 144, 43);
+    assert!(editing.contains("unsubmitted"), "{editing}");
+    assert!(!editing.contains("Suggested searches"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(render(&workspace, 144, 43), idle);
+
+    press(&mut workspace, KeyCode::Char('j'));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char('k'));
+    let selected = render(&workspace, 144, 43);
+    assert!(selected.contains("❯ How do crows use tools?"), "{selected}");
+    assert!(workspace.take_discovery_update().is_none());
+
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    let query = request.query.as_ref().unwrap();
+    assert_eq!(query.terms(), ["crows", "tool", "use"]);
+    assert_eq!(query.route(), Route::OpenAlex(None));
+    assert!(!render(&workspace, 144, 43).contains("Suggested searches"));
+
+    complete(&mut workspace, request, EMPTY);
+    let empty = render(&workspace, 144, 43);
+    assert!(empty.contains("No papers found"), "{empty}");
+    assert!(!empty.contains("Suggested searches"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
+fn suggested_search_click_uses_the_visible_row_and_cannot_replace_a_newer_query() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let location = find_label_after_draw(&workspace, &mut terminal, "How do we remember places?");
+    let area = terminal.backend().buffer().area;
+    assert!(send_mouse(&mut workspace, area, location, LEFT_CLICK));
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(
+        request.query.as_ref().unwrap().terms(),
+        ["spatial", "memory"]
+    );
+
+    // A second click can arrive before the loading frame replaces the old hit targets.
+    send_mouse(&mut workspace, area, location, LEFT_CLICK);
+    assert!(workspace.take_discovery_update().is_none());
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste(" stars".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let replacement = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+    assert!(workspace.selected_paper().is_none());
+    complete(&mut workspace, replacement, EMPTY);
+    assert!(render(&workspace, 144, 43).contains("No papers found"));
+}
+
+#[test]
+fn a_stale_question_click_cannot_discard_a_search_draft() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let location = find_label_after_draw(&workspace, &mut terminal, "How do crows use tools?");
+    let area = terminal.backend().buffer().area;
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("ocean currents".into()));
+    send_mouse(&mut workspace, area, location, LEFT_CLICK);
+    assert!(workspace.take_discovery_update().is_none());
+
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(
+        request.query.as_ref().unwrap().terms(),
+        ["ocean", "currents"]
+    );
+}
+
+#[test]
+fn shrinking_browse_never_submits_a_hidden_question() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    render(&workspace, 144, 43);
+    press(&mut workspace, KeyCode::End);
+    assert!(render(&workspace, 144, 43).contains("❯ How do star clusters form?"));
+
+    let compact = render(&workspace, 55, 12);
+    assert!(!compact.contains("Suggested searches"), "{compact}");
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("planets".into()));
+    assert!(render(&workspace, 55, 12).contains("planets"));
+    assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
 fn fresh_papers_offers_subject_selection_or_search_without_requesting_a_feed() {
     for (width, height) in [(132, 42), (55, 15)] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         press(&mut workspace, KeyCode::Tab);
-        press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Enter);
+        assert!(workspace.handle_paste("birds".into()));
+        assert!(render(&workspace, width, height).contains("birds"));
+        press(&mut workspace, KeyCode::Esc);
 
         let screen = render(&workspace, width, height);
         let labels = screen_text(&screen);

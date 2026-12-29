@@ -22,6 +22,7 @@ pub(super) enum Target {
     Trending,
     ClearQuery,
     Field(Pane),
+    Suggestion(usize),
     CategoryList(CategoryList),
     Star(usize),
     Branch(usize),
@@ -49,6 +50,7 @@ pub(super) struct HitAreas {
     pub(super) providers: Rect,
     pub(super) pane_toggle: Rect,
     pub(super) clear_query: Rect,
+    pub(super) suggestions: Vec<Rect>,
     pub(super) abstract_body: Rect,
     pub(super) abstract_scroll_limit: u16,
     pub(super) findings: Viewport,
@@ -69,6 +71,7 @@ impl HitAreas {
         self.providers = Rect::default();
         self.pane_toggle = Rect::default();
         self.clear_query = Rect::default();
+        self.suggestions.clear();
         self.abstract_body = Rect::default();
         self.preview_abstract.clear_geometry();
         self.findings.clear_geometry();
@@ -104,7 +107,7 @@ impl HitAreas {
             .panels()
             .into_iter()
             .flat_map(|(_, panel)| panel.choices.iter().map(|hit| hit.area));
-        hover.paint_rows(frame, rows);
+        hover.paint_rows(frame, rows.chain(self.suggestions.iter().copied()));
     }
 
     pub(super) fn target(&self, mouse: MouseEvent, screen: Rect) -> Option<Target> {
@@ -247,6 +250,14 @@ impl HitAreas {
         }
         if self.papers.date.contains(position) {
             return Some(Target::Date);
+        }
+
+        if let Some(index) = self
+            .suggestions
+            .iter()
+            .position(|area| area.contains(position))
+        {
+            return Some(Target::Suggestion(index));
         }
 
         for (area, list) in self.category_tabs {

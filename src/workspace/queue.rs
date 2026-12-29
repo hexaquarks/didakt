@@ -135,7 +135,7 @@ pub(super) enum FilterControl {
 
 pub(super) enum Action {
     Open(PaperId),
-    Saved,
+    Browse,
     Work(QueueJob),
 }
 
@@ -488,7 +488,7 @@ impl QueueView {
         }
 
         let Some(id) = self.selected_id() else {
-            return (key == KeyCode::Enter && self.can_browse_saved()).then_some(Action::Saved);
+            return (key == KeyCode::Enter && self.can_browse()).then_some(Action::Browse);
         };
         let action = match key {
             KeyCode::Enter => Action::Open(id.clone()),
@@ -561,7 +561,7 @@ impl QueueView {
         self.undo.is_some()
     }
 
-    pub(super) fn can_browse_saved(&self) -> bool {
+    pub(super) fn can_browse(&self) -> bool {
         self.query.is_empty() && self.paper_ids.is_empty() && !self.loading && !self.has_retry()
     }
 
@@ -799,7 +799,8 @@ impl Workspace {
                     self.start_reader(paper, super::navigation::ReaderOrigin::ReadingQueue(id));
                 }
             }
-            Some(Action::Saved) => {
+            Some(Action::Browse) if self.dashboard.empty() => self.show_discovery(),
+            Some(Action::Browse) => {
                 self.show_saved_papers();
             }
             Some(Action::Work(job)) => self.dashboard.queue_job(job),

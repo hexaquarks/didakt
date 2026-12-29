@@ -232,6 +232,14 @@ impl Dashboard {
 
                 keys
             }
+            None if self.empty() => {
+                let zotero = (IMPORT.0, IMPORT.1, "Import from Zotero");
+                if control_line(zotero).width() <= usize::from(width) {
+                    vec![zotero]
+                } else {
+                    vec![IMPORT]
+                }
+            }
             None => vec![IMPORT],
         }
     }

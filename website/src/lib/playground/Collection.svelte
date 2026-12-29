@@ -25,15 +25,28 @@
     let provider = $state(w.provider);
     let list = $state<HTMLDivElement>()!;
     let search = $state<HTMLInputElement>()!;
+    const suggestions = [
+        { question: 'How do crows use tools?', query: 'crows tool use' },
+        { question: 'How do we remember places?', query: 'spatial memory' },
+        { question: 'How do star clusters form?', query: 'star clusters' }
+    ];
+    let suggestion = $state(-1);
     const windows = [0, 7, 30];
     let days = $derived(windows[w.publicationWindow]);
     let cutoff = $derived(Date.now() - days * 86_400_000);
 
     let browsing = $derived(w.collection === 'Browse');
+    let idle = $derived(browsing && !w.subject && !w.search);
     let inbox = $derived(w.collection === 'What’s new');
     let queue = $derived(w.collection === 'Reading queue');
     let project = $derived(w.collection === 'Project');
     let notes = $derived(w.collection === 'All notes');
+    let placeholder = $derived.by(() => {
+        if (idle) {
+            return 'Search papers by topic or title';
+        }
+        return notes ? 'Search notes' : 'Search';
+    });
     let notebook = $derived(w.collection === 'Notebook');
     let editor = $state<HTMLTextAreaElement>()!;
     let showNotes = $state(false);
@@ -164,9 +177,19 @@
         list.scrollTop = 0;
     }
 
+    function runSuggestion(query: string) {
+        subjectPane = false;
+        filterPapers(query);
+        w.focus('main');
+    }
+
     function filterPapers(query: string) {
+        suggestion = -1;
         w.search = query;
-        if (browsing) w.feedSort = query ? 'Best match' : 'Newest';
+        if (browsing) {
+            w.feedSort = query ? 'Best match' : 'Newest';
+        }
+
         searchDraft = undefined;
         selectAfterFilter();
     }
@@ -204,6 +227,7 @@
     }
 
     function chooseSubject(code?: Subject, keyboard = true) {
+        suggestion = -1;
         w.subject = code;
         subjectPane = !keyboard;
         w.status = '';
@@ -297,6 +321,35 @@
         return true;
     }
 
+    function navigateSuggestions(key: string) {
+        const last = suggestions.length - 1;
+        if (key === 'ArrowDown' || key === 'j') {
+            suggestion = Math.min(last, suggestion + 1);
+        } else if (key === 'ArrowUp' || key === 'k') {
+            suggestion = Math.max(-1, suggestion - 1);
+        } else if (key === 'Home') {
+            suggestion = -1;
+        } else if (key === 'End') {
+            suggestion = last;
+        } else if (key === 'Enter') {
+            if (suggestion < 0) {
+                searchPapers();
+            } else {
+                runSuggestion(suggestions[suggestion].query);
+            }
+            return true;
+        } else {
+            return false;
+        }
+
+        tick().then(() => list.querySelector('.suggestions .selected')?.scrollIntoView({ block: 'nearest' }));
+        return true;
+    }
+
+    function browseFromQueue() {
+        w.showCollection(w.saved.length ? 'Saved papers' : 'Browse');
+    }
+
     export function key(key: string) {
         if (abstract) {
             if (key === 'Escape' || key === 'b') {
@@ -363,6 +416,9 @@
         }
 
         if (browsing && subjectPane) return false;
+        if (idle && navigateSuggestions(key)) {
+            return true;
+        }
 
         if (key === 's' && browsing) {
             sortFeed();
@@ -401,7 +457,7 @@
         }
 
         if (!current && queue && key === 'Enter' && !w.search) {
-            w.showCollection('Saved papers');
+            browseFromQueue();
             return true;
         }
 
@@ -629,13 +685,16 @@
                 <div class={['filter', { concealed: abstract }]}>
                     <Search size={15} />
                     <input
-                        placeholder={notes ? 'Search notes' : 'Search'}
+                        {placeholder}
                         aria-label={notes ? 'Search notes' : 'Search papers'}
                         type="text"
                         value={searchDraft ?? w.search}
                         bind:this={search}
                         onfocus={() => {
-                            if (browsing) searchDraft = w.search;
+                            suggestion = -1;
+                            if (browsing) {
+                                searchDraft = w.search;
+                            }
                         }}
                         onblur={() => (searchDraft = undefined)}
                         onkeydown={searchKey}
@@ -761,8 +820,23 @@
                         </div>
                     {:else}
                         <div class="empty">
-                            {#if browsing && !w.subject && !w.search}
+                            {#if idle}
                                 <p class="muted">Choose a subject or search papers</p>
+                                {#if searchDraft === undefined && !editingFilter}
+                                    <div class="suggestions">
+                                        <div>
+                                            <strong>Suggested searches</strong>
+                                            {#each suggestions as item, index (item.query)}
+                                                <button
+                                                    class={{ selected: !subjectPane && suggestion === index }}
+                                                    onclick={() => runSuggestion(item.query)}
+                                                >
+                                                    {item.question}
+                                                </button>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/if}
                             {:else if browsing && w.provider !== 'All providers' && !browseResults().length}
                                 <p>No {w.provider} papers in this sample.</p>
                             {:else if browsing && days}
@@ -852,8 +926,9 @@
             <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
             <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
         {:else if queue && !current && !w.search}
-            <button onclick={() => w.showCollection('Saved papers')}>
-                <kbd>Enter</kbd> Browse saved papers
+            <button onclick={browseFromQueue}>
+                <kbd>Enter</kbd>
+                {w.saved.length ? 'Browse saved papers' : 'Find papers'}
             </button>
         {:else if current}
             {const page = $derived(w.readings[current.id]?.page ?? 1)}
@@ -1234,6 +1309,37 @@
     .empty button {
         margin-top: 14px;
         min-height: 36px;
+    }
+
+    .suggestions {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5ch;
+        margin-top: 3em;
+    }
+
+    .suggestions button {
+        display: block;
+        padding: 0 1ch;
+        text-align: left;
+        margin-top: 0.4em;
+    }
+
+    .suggestions .selected {
+        color: var(--cyan);
+        background: var(--select);
+        box-shadow: inset 2px 0 var(--cyan);
+    }
+
+    @container (min-width: 880px) {
+        .suggestions::before {
+            content: '';
+            width: 17ch;
+            aspect-ratio: 1;
+            background: var(--cyan);
+            mask: url('/raven.svg') center / contain no-repeat;
+        }
     }
 
     @container (max-width: 720px) {

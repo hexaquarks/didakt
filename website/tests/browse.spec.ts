@@ -148,3 +148,26 @@ test('cancel returns to the old row and feed sort follows the applied search', a
     await search.press('Escape');
     await expect(search).toHaveValue('crow');
 });
+
+test('suggested questions search the bundled papers and leave the query editable', async ({ page }) => {
+    await page.keyboard.press('Tab');
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await page.keyboard.press('Enter');
+    await expect(search).toBeFocused();
+    await search.press('Escape');
+
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(search).toHaveValue('crows tool use');
+    await expect(page.locator('.open-paper').first()).toContainText(/crows/i);
+    await page.keyboard.press('x');
+
+    await button(page, 'How do we remember places?').click();
+    await expect(search).toHaveValue('spatial memory');
+    await expect(page.locator('.open-paper').first()).toBeVisible();
+    await page.keyboard.press('x');
+
+    await button(page, 'How do star clusters form?').click();
+    await expect(search).toHaveValue('star clusters');
+    await expect(page.locator('.open-paper').first()).toBeVisible();
+});
