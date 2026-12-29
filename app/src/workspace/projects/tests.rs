@@ -341,7 +341,8 @@ fn dialog_creation_uses_one_clickable_footer_for_each_focus() {
             draw_dialog(&ui, &saved, &mut terminal);
             let screen = terminal.backend().to_string();
             assert!(screen.contains(focus), "{screen}");
-            for label in ["Create & add", "Cancel", "Tab  Move"] {
+            assert!(!screen.contains("Tab  Move"), "{screen}");
+            for label in ["Create & add", "Cancel"] {
                 assert_eq!(screen.matches(label).count(), 1, "{screen}");
             }
             assert!(screen.contains("…"), "{screen}");

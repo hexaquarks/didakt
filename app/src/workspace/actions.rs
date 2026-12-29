@@ -323,7 +323,6 @@ impl Menu {
             && self.commands[self.selected].enabled()
             && visible.contains(&self.selected);
         let cancel = ("Esc", "Cancel");
-        let movement = ("↑/↓", "Move");
         let buttons = if enabled {
             let primary = !matches!(
                 self.commands[self.selected],
@@ -332,13 +331,10 @@ impl Menu {
                     | Command::RemoveFromQueue
                     | Command::Project(ProjectOption::Archive(_))
             );
-            let bindings = [("Enter", "Select"), cancel, movement];
-            let [select, cancel, _] =
-                super::view::draw_dialog_actions(frame, keys, bindings, primary);
-            [select, cancel]
+            let bindings = [("Enter", "Select"), cancel];
+            super::view::draw_dialog_actions(frame, keys, bindings, primary)
         } else {
-            let [cancel, _] =
-                super::view::draw_dialog_actions(frame, keys, [cancel, movement], false);
+            let [cancel] = super::view::draw_dialog_actions(frame, keys, [cancel], false);
             [Rect::default(), cancel]
         };
         self.buttons.set(buttons);

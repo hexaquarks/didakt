@@ -185,9 +185,6 @@ impl Dialog {
                 let bounds = Rect::new(x, footer.y, cite.width() as u16, 1);
                 frame.render_widget(cite, bounds);
                 self.cite.set(bounds);
-                let x = bounds.right() + gap as u16;
-                let rest = Rect::new(x, footer.y, footer.right().saturating_sub(x), 1);
-                theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
             }
         }
 

@@ -627,9 +627,6 @@ impl ExportDialog {
                 targets.toggle = button("Space", "Select");
             }
             targets.back = button("Esc", "Back");
-            if matches!(self.step, Step::Papers | Step::Format) && !self.empty() {
-                button("↑/↓", "Move");
-            }
         }
         self.targets.set(targets);
     }

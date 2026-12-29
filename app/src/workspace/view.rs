@@ -417,6 +417,8 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.source_dialog {
         dialog.hover(frame, &hover);
+    } else if let Some(dialog) = &workspace.cite {
+        dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.confirmation {
         dialog.hover_actions(frame, &hover);
     } else if workspace.assistant.provider_dialog_open() {

@@ -772,7 +772,7 @@ impl SettingsDialog {
         } else {
             "Back"
         };
-        let keys = [("Enter", action), ("Esc", escape), ("Tab", "Focus")];
+        let keys = [("Enter", action), ("Esc", escape)];
         let visible = !self.focus_area(&layout).is_empty();
         theme::draw_keys(
             frame,

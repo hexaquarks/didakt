@@ -126,10 +126,6 @@ pub(in crate::workspace) fn draw_checklist_actions(
         x += width + if compact { 1 } else { CONTROL_GAP as u16 };
     }
 
-    if selectable {
-        let navigation = Rect::new(x, area.y, area.right().saturating_sub(x), area.height);
-        theme::draw_keys(frame, navigation, &[("↑/↓", "Move")], false);
-    }
     actions
 }
 

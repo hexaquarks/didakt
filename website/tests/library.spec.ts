@@ -116,6 +116,14 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await logan.click();
     await button(page, 'x Remove').click();
     await expect(dialog).toHaveAccessibleName('Remove from library?');
+    await expect(dialog).not.toContainText('←/→');
+    await expect(dialog).toContainText('Enter activate');
+    await expect(dialog).toContainText('Esc cancel');
+
+    await page.keyboard.press('ArrowRight');
+    await expect(button(dialog, 'Remove')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(button(dialog, 'Cancel')).toBeFocused();
     await button(dialog, 'Cancel').click();
     await expect(papers).toHaveCount(14);
     await expect(logan).toBeVisible();

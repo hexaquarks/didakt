@@ -346,12 +346,12 @@ pub(super) fn draw_shortcuts(frame: &mut Frame, area: Rect, can_submit: bool) {
     if help.width() <= usize::from(area.width) {
         frame.render_widget(help, area);
     } else {
-        theme::draw_keys(frame, area, &[("Esc", "Close"), ("←/→", "Move")], false);
+        theme::draw_keys(frame, area, &[("Esc", "Close")], false);
     }
 }
 
 fn confirmation_shortcuts(enter_label: &str) -> Line<'static> {
-    theme::shortcuts(&[("Enter", enter_label), ("Esc", "Close"), ("←/→", "Move")])
+    theme::shortcuts(&[("Enter", enter_label), ("Esc", "Close")])
 }
 
 pub(super) fn draw_button(

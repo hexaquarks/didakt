@@ -728,9 +728,7 @@ impl ShortcutHelp {
         let buttons = if self.searching {
             draw_dialog_actions(frame, footer, [("Enter", "Apply"), ("Esc", "Clear")], true)
         } else {
-            let bindings = [("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")];
-            let [search, _, close] = draw_dialog_actions(frame, footer, bindings, false);
-            [search, close]
+            draw_dialog_actions(frame, footer, [("/", "Search"), ("Esc", "Close")], false)
         };
         self.buttons.set(buttons);
     }

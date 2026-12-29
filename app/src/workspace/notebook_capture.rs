@@ -637,20 +637,14 @@ impl Capture {
         }
 
         if self.hidden_submit(frame.area()) {
-            theme::draw_keys(frame, area, &[("Esc", "Cancel"), ("Tab", "Focus")], false);
+            theme::draw_keys(frame, area, &[("Esc", "Cancel")], false);
             return;
         }
 
-        let bindings: &[(&str, &str)] = match (self.button, self.step) {
-            (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Close"), ("Tab", "Focus")],
-            (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Close"), ("Tab", "Focus")],
-            _ if self.choice_count() > 0 => &[
-                ("Enter", "Select"),
-                ("Esc", "Close"),
-                ("Tab", "Focus"),
-                ("↑/↓", "Move"),
-            ],
-            _ => &[("Tab", "Focus"), ("Esc", "Close")],
+        let bindings: &[(&str, &str)] = match self.button {
+            Some(_) => &[("Enter", "Activate"), ("Esc", "Close")],
+            None if self.choice_count() > 0 => &[("Enter", "Select"), ("Esc", "Close")],
+            None => &[("Esc", "Close")],
         };
         let primary = self.button == Some(Button::Primary)
             || (self.button.is_none() && self.choice_count() > 0);

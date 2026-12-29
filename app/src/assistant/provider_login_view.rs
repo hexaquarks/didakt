@@ -132,7 +132,7 @@ impl ProviderDialog {
             | Step::ConfirmFile(_)
                 if !self.choices().is_empty() =>
             {
-                &[("Enter", "Select"), ("Esc", "Cancel"), ("↑/↓", "Move")]
+                &[("Enter", "Select"), ("Esc", "Cancel")]
             }
             _ => &[("Esc", "Cancel")],
         };

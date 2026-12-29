@@ -168,10 +168,8 @@ fn consent_is_explicit_for_each_provider_and_restart_keeps_the_approved_key() {
             assert!(screen.contains("~/.didakt-keys"));
             assert!(screen.contains("› Cancel"));
             assert!(screen.contains("Save plaintext key"));
-            if width == 144 {
-                assert!(screen.contains("Select"));
-                assert!(screen.contains("Move"));
-            }
+            assert!(screen.contains("Select"));
+            assert!(!screen.contains("↑/↓"), "{screen}");
         }
         press(&mut app, KeyCode::Enter, None);
         assert!(!sandbox.keys().exists());

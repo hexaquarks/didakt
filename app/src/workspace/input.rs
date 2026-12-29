@@ -887,6 +887,10 @@ impl Workspace {
 
     fn cancel_list_drags(&mut self) {
         self.citations.cancel_drag();
+        if let Some(dialog) = &mut self.cite {
+            dialog.cancel_drag();
+        }
+
         self.all_notes.cancel_drag();
         self.sidebar.cancel_scroll_drag();
         self.dashboard.cancel_scroll_drag();
@@ -1040,6 +1044,9 @@ impl Workspace {
         }
 
         if self.cite.is_some() {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
             self.handle_cite(Event::Mouse(mouse));
             return true;
         }

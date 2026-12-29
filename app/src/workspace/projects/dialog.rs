@@ -393,11 +393,11 @@ impl Dialog {
         if !pending {
             match self {
                 Self::Name(form) => {
-                    layout.draw_actions(frame, form.submit_label(), form.focused, "Tab");
+                    layout.draw_actions(frame, form.submit_label(), form.focused);
                 }
                 Self::Destinations(picker) => {
                     if picker.cursor.selected(&picker.rows(projects)).is_some() {
-                        layout.draw_actions(frame, "Select", NameFocus::Field, "↑/↓");
+                        layout.draw_actions(frame, "Select", NameFocus::Field);
                     } else {
                         theme::draw_keys(frame, layout.cancel, &[("Esc", CANCEL_LABEL)], false);
                     }
@@ -701,15 +701,12 @@ impl AddPicker {
 
         if !self.search_focused
             && let Some(paper) = self.cursor.visible_selection()
+            && self.can_toggle(&paper, projects)
+            && self.toggle_control(layout, projects).is_none()
         {
-            if self.can_toggle(&paper, projects) && self.toggle_control(layout, projects).is_none()
-            {
-                keys.push(("Space", "Toggle"));
-            }
-            keys.push(("↑/↓", "Move"));
+            keys.push(("Space", "Toggle"));
         }
 
-        keys.push(("Tab", "Focus"));
         if !self.search_focused {
             keys.push(("/", "Search"));
         }
@@ -1100,7 +1097,7 @@ impl Layout {
         !self.submit.is_empty() && self.submit.x < self.cancel.x
     }
 
-    fn draw_actions(&self, frame: &mut Frame, label: &str, focus: NameFocus, movement: &str) {
+    fn draw_actions(&self, frame: &mut Frame, label: &str, focus: NameFocus) {
         let cancel = focus == NameFocus::Cancel;
         if !self.inline_keys() {
             draw_button(
@@ -1133,14 +1130,6 @@ impl Layout {
             frame.render_widget(action, self.submit);
             theme::draw_keys(frame, self.cancel, &[("Esc", CANCEL_LABEL)], false);
         }
-
-        let x = self.cancel.right().saturating_add(2);
-        let remaining = Rect {
-            x,
-            width: self.keys.right().saturating_sub(x),
-            ..self.keys
-        };
-        theme::draw_keys(frame, remaining, &[(movement, "Move")], false);
     }
 }
 

@@ -1,8 +1,8 @@
 mod layout;
 mod selection;
 
-use layout::Layout;
-use selection::Selection;
+pub(super) use layout::Layout;
+pub(super) use selection::Selection;
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -370,8 +370,6 @@ impl Dialog {
                 self.copy_text.set(target);
                 frame.render_widget(action, target);
             }
-        } else if self.limit.get() > 0 {
-            theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
         }
 
         self.copy.set(Rect::default());
