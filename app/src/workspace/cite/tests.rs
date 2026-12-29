@@ -156,8 +156,17 @@ fn cite_whole_and_partial_writes_report_only_the_originating_request() {
     assert!(workspace.finish_cite_write(false));
     assert!(screen(&workspace).contains("Clipboard unavailable"));
 
-    assert!(screen(&workspace).contains(" c  Copy selection"));
+    assert!(screen(&workspace).contains(" y  Copy selection"));
     workspace.handle_cite(key(KeyCode::Char('c')));
+    assert!(
+        workspace
+            .graphics
+            .get_mut()
+            .take_clipboard_writes()
+            .is_empty()
+    );
+
+    workspace.handle_cite(key(KeyCode::Char('y')));
     assert_eq!(workspace.graphics.get_mut().take_clipboard_writes(), ["Au"]);
     assert!(workspace.finish_cite_write(true));
     assert!(screen(&workspace).contains("Selection copied"));

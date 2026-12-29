@@ -277,9 +277,8 @@ impl Dialog {
                     return Action::Stay;
                 }
 
-                let copy_key = matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::CONTROL);
                 match key.code {
-                    KeyCode::Char('c') if copy_key && !writing => {
+                    KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL && !writing => {
                         return self.copy_selection();
                     }
                     KeyCode::Esc => return self.dismiss(),
@@ -288,6 +287,7 @@ impl Dialog {
                         return Action::Stay;
                     }
                     _ if !key.modifiers.is_empty() => return Action::Stay,
+                    KeyCode::Char('y') if !writing => return self.copy_selection(),
                     KeyCode::Left | KeyCode::Char('h') if can_select => {
                         self.select((self.selected + count - 1) % count);
                         return Action::Stay;
@@ -574,7 +574,7 @@ impl Dialog {
             } else {
                 "Copy selection"
             };
-            let excerpt = theme::keycap_action("c", label, theme::dialog());
+            let excerpt = theme::keycap_action("y", label, theme::dialog());
             if excerpt.width() <= usize::from(footer.right().saturating_sub(x)) {
                 controls.excerpt = Rect::new(x, footer.y, excerpt.width() as u16, footer.height);
                 frame.render_widget(excerpt, controls.excerpt);
