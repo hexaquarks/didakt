@@ -101,6 +101,38 @@ test('adding a passage saves a note with the original page number', async ({ pag
     await expect(page.locator('.count')).toHaveText('3/9');
 });
 
+test('quoting opens Notes and returns to the source page', async ({ page, isMobile }) => {
+    await start(page);
+    await selectCaption(page, isMobile);
+    const quote = button(page, 'Quote with source');
+    if (isMobile) {
+        await quote.tap();
+    } else {
+        await quote.click();
+    }
+
+    const notes = page.getByRole('textbox', { name: 'Paper notes' });
+    await expect(notes).toBeFocused();
+    await expect(notes).toHaveValue(
+        /> Figure 1\. Diagrams[\s\S]*Jelbert et al\. \(2014\), PMC3966847, PDF p\. 4/
+    );
+    const draft = 'Earlier observation.\n'.repeat(80);
+    await notes.fill(draft);
+    await prefix(page, 'p');
+    await selectCaption(page, isMobile);
+    await page.keyboard.press('Shift+T');
+    await expect(notes).toBeFocused();
+    expect((await notes.inputValue()).startsWith(draft + '\n\n> Figure 1')).toBe(true);
+
+    const endVisible = () =>
+        notes.evaluate(
+            (field: HTMLTextAreaElement) => field.scrollTop + field.clientHeight >= field.scrollHeight - 1
+        );
+    await expect.poll(endVisible).toBe(true);
+    await button(page, '[p. 4]').click();
+    await expect(page.locator('.count')).toHaveText('4/9');
+});
+
 async function enlargePage(page: Page, control: string) {
     const original = (await caption(page).boundingBox())!;
     await button(page, control).click();

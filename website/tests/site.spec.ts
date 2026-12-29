@@ -33,7 +33,7 @@ test('the static site uses the original wordmark and links to real local pages a
         const logo = page.locator('header .brand img');
         await expect(logo).toBeVisible();
         const image = await page.request.get(await logo.evaluate((element: HTMLImageElement) => element.src));
-        expect(await image.body()).toEqual(await readFile('../assets/didakt-dark.svg'));
+        expect(await image.body()).toEqual(await readFile('../docs/assets/didakt-dark.svg'));
         const links = await page
             .locator('a[href]')
             .evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
@@ -108,7 +108,10 @@ test('installation methods switch on the homepage and link to the guide', async 
     await button(install, 'Copy command').click();
     await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
 
+    // WebKit can cancel the opening PDF request when leaving either homepage visit.
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await page.reload();
+
     await button(install, 'Cargo').click();
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
@@ -122,6 +125,8 @@ test('installation methods switch on the homepage and link to the guide', async 
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
+
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await install.getByRole('link', { name: 'Installation guide' }).click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
@@ -157,13 +162,15 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('/level');
+    await expect(page.getByText('Choose explanation level')).toBeVisible();
     await filter.fill('zotero');
     await expect(page.locator('.binding kbd')).toHaveText('i');
     await filter.fill('this is not a real binding');
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(133);
+    await expect(page.locator('.binding')).toHaveCount(134);
 });
 
 test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {

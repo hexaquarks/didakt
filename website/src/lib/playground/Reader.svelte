@@ -6,7 +6,6 @@
         ChevronDown,
         ChevronUp,
         Info,
-        List,
         Minus,
         PanelLeft,
         Plus,
@@ -527,7 +526,8 @@
             aria-expanded={reading.drawer === 'Sections'}
             onclick={() => toggleDrawer('Sections')}
         >
-            <List size={15} /> <span class="optional">Sections</span>
+            <span class="sections-icon" aria-hidden="true">{w.drawerOpen ? '▸' : '≡'}</span>
+            <span class="optional">Sections</span>
         </button>
         <div class="control-group history">
             <button
@@ -806,6 +806,12 @@
         min-height: 29px;
         gap: 5px;
         padding-inline: 3px;
+    }
+
+    .sections-icon {
+        width: 15px;
+        text-align: center;
+        color: var(--cyan);
     }
 
     .reader :global(svg) {
