@@ -1707,10 +1707,11 @@ impl ControlSpacing {
 }
 
 fn scope_label(discovery: &Discovery) -> Cow<'static, str> {
-    discovery.subject.map_or_else(
-        || Cow::Borrowed("All subjects"),
-        |index| discovery.tree.subject_label(index),
-    )
+    discovery
+        .subject
+        .map_or(Cow::Borrowed("All subjects"), |index| {
+            discovery.tree.subject_label(index)
+        })
 }
 
 fn popular_attribution(width: u16) -> Span<'static> {
