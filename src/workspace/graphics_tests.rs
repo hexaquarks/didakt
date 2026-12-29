@@ -3188,12 +3188,71 @@ fn quote_with_source_keeps_literal_text_and_links_the_first_page_of_a_range() {
     let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
     let passage = "A  B\n[wrong](didakt://arxiv/2501.01234/v2?p=4)\n\nC";
     let quote = SourceLink::quote(&paper, 2, 4, passage).unwrap();
-    assert!(quote.starts_with("> A  B\n> \\[wrong\\]"), "{quote}");
+    assert!(quote.starts_with("> A  B\n> "), "{quote}");
     assert!(quote.contains("PDF pp. 2–4"));
     let sources = links(&quote).collect::<Vec<_>>();
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].1.paper_id(), &paper.id);
     assert_eq!(sources[0].1.page().unwrap().get(), 2);
+}
+
+#[test]
+fn quote_with_source_renders_pdf_punctuation_as_text() {
+    use super::notebook_sources::SourceLink;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    workspace.notes.visible = true;
+    workspace.attach_notes();
+
+    let passage = "See [1] and [2]\n# Results\n&amp; and $x$\n1. Estimate\n- **uncertain**";
+    let quote = SourceLink::quote(&test_paper(id.clone()), 1, 2, passage).unwrap();
+    assert!(
+        workspace
+            .notes
+            .append_quote(&id, &quote, super::EditorInputMode::Standard)
+    );
+
+    let rendered = render(&workspace);
+    assert!(rendered.contains("PDF pp. 1–2"), "{rendered}");
+    for line in passage.lines() {
+        assert!(rendered.contains(line), "{rendered}");
+    }
+}
+
+#[test]
+fn quote_with_source_preserves_selection_until_a_draft_block_is_closed() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    workspace.notes.visible = true;
+    workspace.attach_notes();
+    workspace.focus_pane(super::Focus::Assistant);
+    let draft = "~~~text\nWork in progress";
+    assert!(workspace.handle_paste(draft.into()));
+    workspace.focus_pane(super::Focus::Content);
+
+    quote_by_keyboard(&mut workspace);
+    assert!(workspace.notes.error().unwrap().contains("Markdown block"));
+    assert!(workspace.graphics.borrow().selected_passage().is_some());
+    workspace.notes.flush().unwrap();
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    assert_eq!(store.read(&id).unwrap().unwrap(), draft);
+
+    assert!(workspace.handle_paste("\n~~~".into()));
+    assert!(workspace.notes.error().is_none());
+    workspace.focus_pane(super::Focus::Content);
+    press(&mut workspace, KeyCode::Char('T'));
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+    let frame = render(&workspace);
+    assert!(frame.contains("PDF p. 1"), "{frame}");
+    assert!(!workspace.pdf_selection_active());
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    workspace.notes.flush().unwrap();
+    assert_eq!(store.read(&id).unwrap().unwrap(), format!("{draft}\n~~~"));
 }
 
 #[test]

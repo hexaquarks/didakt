@@ -83,7 +83,7 @@ impl SourceLink {
         let mut quote = String::new();
         for line in passage.lines() {
             quote.push_str("> ");
-            quote.push_str(&Self::escape_markdown(line));
+            Self::push_literal_line(&mut quote, line);
             quote.push('\n');
         }
 
@@ -91,11 +91,34 @@ impl SourceLink {
         Some(quote)
     }
 
-    fn escape_label(label: &str) -> String {
-        Self::escape_markdown(&label.split_whitespace().collect::<Vec<_>>().join(" "))
+    fn push_literal_line(quote: &mut String, line: &str) {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        for (index, character) in line.char_indices() {
+            // Keep Markdown lists, headings and formatting literal without escaping
+            // punctuation in ordinary prose. Escaped brackets would start TeX in Notes.
+            let block_marker = index == 0 && matches!(character, '#' | '-' | '+' | '=');
+            let list_marker = digits > 0 && index == digits && matches!(character, '.' | ')');
+            let formatting = matches!(
+                character,
+                '\\' | '`' | '*' | '_' | '~' | '<' | '>' | '|' | '$'
+            );
+            if block_marker || list_marker || formatting {
+                quote.push('\\');
+            }
+
+            match character {
+                '[' => quote.push_str("&lbrack;"),
+                ']' => quote.push_str("&rbrack;"),
+                '&' => quote.push_str("&amp;"),
+                ' ' if index == 0 => quote.push_str("&#32;"),
+                '\t' if index == 0 => quote.push_str("&Tab;"),
+                _ => quote.push(character),
+            }
+        }
     }
 
-    fn escape_markdown(text: &str) -> String {
+    fn escape_label(label: &str) -> String {
+        let text = label.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut escaped = String::new();
         for character in text.chars() {
             if matches!(

@@ -1446,8 +1446,17 @@ impl Workspace {
                     return;
                 }
 
-                if let Some(quote) = SourceLink::quote(paper, first, last, &passage) {
-                    self.add_passage_to_notes(&quote);
+                let Some(quote) = SourceLink::quote(paper, first, last, &passage) else {
+                    return;
+                };
+
+                let id = paper.id.clone();
+                self.select_paper_side(paper_side::PaperSideMode::Notes);
+                if self
+                    .notes
+                    .append_quote(&id, &quote, self.editor_input_mode())
+                {
+                    self.graphics.get_mut().clear_selection();
                 }
             }
             PassageAction::Ask { source, passage } => {
