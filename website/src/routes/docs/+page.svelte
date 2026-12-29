@@ -112,10 +112,7 @@
 
     <section id="providers">
         <h2>Search providers</h2>
-        <p>
-            The <a href="#source">source build</a> covers 10 providers across 26 research fields. The v0.3.0 download
-            includes arXiv, OpenAlex and Europe PMC.
-        </p>
+        <p>Didakt 0.4.0 covers 10 providers across 26 research fields.</p>
         <dl class="providers">
             <dt>arXiv</dt>
             <dd>Preprints in physics, mathematics and computer science</dd>
@@ -181,8 +178,8 @@
         </p>
         <h3 id="zotero">Import from Zotero</h3>
         <p>
-            In the <a href="#source">source build</a>, you can bring an existing library into Didakt. Export
-            it from Zotero as <strong>Zotero RDF</strong>. In <strong>Saved papers</strong>, press
+            Export your library from Zotero as <strong>Zotero RDF</strong>. In <strong>Saved papers</strong>,
+            press
             <kbd>i</kbd>, enter the RDF file path and review the import before confirming. This is a one-time
             import. Changes in Didakt won’t sync back to Zotero.
         </p>
@@ -292,8 +289,8 @@
         </p>
         <h3>My terminal doesn’t show PDF images</h3>
         <p>
-            Try Ghostty or kitty outside your multiplexer. In the <a href="#source">source build</a>, you can
-            read and search the paper’s text in a terminal without graphics. Choose
+            Try Ghostty or kitty outside your multiplexer. You can read and search the paper’s text in a
+            terminal without graphics. Choose
             <strong>Open in PDF viewer</strong> to see figures or scanned pages.
         </p>
         <h3>A note won’t save</h3>
