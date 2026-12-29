@@ -97,12 +97,20 @@ fn a_withdrawn_edition_and_a_cache_only_miss_have_different_recovery() {
     paper.pdf_url = "https://www.psyarxiv.org/preprint/4gtzd/v1.pdf".into();
     let mut reader = crate::workspace::reader::Reader::new(paper);
 
-    for (restoring, expected) in [(false, Recovery::Abstract), (true, Recovery::Retry)] {
-        reader.restoring = restoring;
-        let missing = std::io::ErrorKind::NotFound.into();
-        reader.finish_open(Err(missing), ReadingPosition::default());
-        assert!(reader.recovery() == Some(expected));
-    }
+    reader.restoring = true;
+    reader.position.page = 2;
+    let cache_miss = std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        crate::workspace::pdf_loads::CacheMiss,
+    );
+    reader.finish_open(Err(cache_miss), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Retry));
+
+    reader.begin_retry();
+    let withdrawn = std::io::ErrorKind::NotFound.into();
+    reader.finish_open(Err(withdrawn), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Abstract));
+    assert_eq!(reader.position.page, 2);
 }
 
 #[test]

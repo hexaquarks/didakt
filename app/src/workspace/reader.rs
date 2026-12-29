@@ -131,11 +131,14 @@ struct OpenFailure {
 }
 
 impl OpenFailure {
-    fn new(paper: &Paper, error: io::Error, restoring: bool) -> Self {
+    fn new(paper: &Paper, error: io::Error) -> Self {
         use crate::pdf::{DamagedCopy, RepairStatus, has_download_url};
         use io::ErrorKind;
 
         let source = has_download_url(&paper.pdf_url);
+        let cache_miss = error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<super::pdf_loads::CacheMiss>());
         let damage = error
             .get_ref()
             .and_then(|cause| cause.downcast_ref::<DamagedCopy>());
@@ -161,7 +164,7 @@ impl OpenFailure {
                 ErrorKind::Unsupported => {
                     ("Cannot run mutool. Check the MuPDF installation.", true)
                 }
-                ErrorKind::NotFound if restoring && source => ("PDF not saved locally.", true),
+                ErrorKind::NotFound if cache_miss && source => ("PDF not saved locally.", true),
                 ErrorKind::NotFound | ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
                     ("PDF unavailable.", false)
                 }
@@ -252,7 +255,7 @@ impl Reader {
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
         self.reset_navigation();
-        let result = result.map_err(|error| OpenFailure::new(&self.paper, error, self.restoring));
+        let result = result.map_err(|error| OpenFailure::new(&self.paper, error));
         let result = match &self.purpose {
             ReaderPurpose::Pinned(source) => result
                 .map_err(|mut failure| {
