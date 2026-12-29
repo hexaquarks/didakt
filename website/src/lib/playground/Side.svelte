@@ -466,7 +466,7 @@
     .crow::after {
         content: '';
         position: absolute;
-        inset: 55% auto auto 43.25%;
+        inset: 55% auto auto 44.74%;
         width: 6%;
         height: 6%;
         background: #00efb5;
