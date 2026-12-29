@@ -9,6 +9,7 @@ use std::{
 };
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, Pixel};
+use ratatui_image::picker::ProtocolType;
 use tempfile::NamedTempFile;
 
 use ratatui::{
@@ -77,14 +78,20 @@ impl Default for ThumbnailRenderer {
 
 impl ThumbnailRenderer {
     pub(super) fn new(backend: &GraphicsBackend) -> Self {
-        // Kitty's placeholders and half blocks stay inside the dialog's cells.
         match backend {
             GraphicsBackend::Kitty(terminal) | GraphicsBackend::Herdr(terminal) => {
                 Self(GraphicsBackend::Kitty(terminal.clone()))
             }
             GraphicsBackend::Halfblocks { .. } => Self(backend.clone()),
+            GraphicsBackend::Fixed(picker) if picker.protocol_type() == ProtocolType::Sixel => {
+                Self(backend.clone())
+            }
             GraphicsBackend::Fixed(picker) => Self(GraphicsBackend::halfblocks(picker.font_size())),
         }
+    }
+
+    pub(crate) fn uses_sixel(&self) -> bool {
+        matches!(self.0, GraphicsBackend::Fixed(_))
     }
 
     // The icon needs transparency over both normal and selected rows. PDF fitting
@@ -102,12 +109,11 @@ impl ThumbnailRenderer {
         available_columns: u16,
         render: impl FnOnce(u32) -> Option<DynamicImage>,
     ) -> Option<Thumbnail> {
-        let GraphicsBackend::Kitty(terminal) = &self.0 else {
+        if matches!(self.0, GraphicsBackend::Halfblocks { .. }) {
             return None;
-        };
+        }
 
-        let terminal = terminal.inline_thumbnail();
-        let cell = terminal.cell;
+        let cell = self.0.cell();
         let edge = u32::from(rows) * u32::from(cell.height);
         let cell_width = u32::from(cell.width);
         let columns = u16::try_from(edge.div_ceil(cell_width)).ok()?;
@@ -129,6 +135,20 @@ impl ThumbnailRenderer {
         let left = (canvas_width - edge) / 2;
         image::imageops::replace(&mut image, &icon, i64::from(left), 0);
 
+        let rows_per_column = f64::from(cell.width) / f64::from(cell.height);
+        if let GraphicsBackend::Fixed(picker) = &self.0 {
+            return Some(Thumbnail {
+                page: PreparedPage::fixed(picker, image, size).ok()?,
+                backdrop: None,
+                size,
+                rows_per_column,
+            });
+        }
+
+        let GraphicsBackend::Kitty(terminal) = &self.0 else {
+            return None;
+        };
+        let terminal = terminal.inline_thumbnail();
         let mut dimmed = image.to_rgba8();
         for pixel in dimmed.pixels_mut() {
             pixel.apply_without_alpha(|channel| channel / crate::theme::BACKDROP_CHANNEL_DIVISOR);
@@ -138,7 +158,7 @@ impl ThumbnailRenderer {
             page: terminal.prepare_page(image, size).ok()?,
             backdrop: Some(terminal.prepare_page(dimmed.into(), size).ok()?),
             size,
-            rows_per_column: f64::from(cell.width) / f64::from(cell.height),
+            rows_per_column,
         })
     }
 
@@ -411,6 +431,13 @@ impl Thumbnail {
             return None;
         }
         let area = Rect::new(x + left, y, self.size.width - left, bottom - top);
+
+        // Sixel paints a rectangle. Use individual cells where a dialog can cover the image.
+        if dimmed && matches!(self.page, PreparedPage::Fixed { .. }) {
+            self.page
+                .draw_cell_raster(frame, area, top - image_top, left);
+            return None;
+        }
 
         if dimmed && let Some(backdrop) = &mut self.backdrop {
             backdrop.draw(frame, area, top - image_top, left);

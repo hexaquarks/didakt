@@ -106,7 +106,7 @@ jobs:
         run: >-
           cargo test --locked --all-targets --
           windows_ pdf_cache:: pdf::evidence_tests pdf::inbox::tests
-          fixed_backdrop_splits fallback_draws_both scroll_keeps_source_position
+          sixel_ fixed_backdrop_splits fallback_draws_both scroll_keeps_source_position
           selection_hits_respect pdf_toolbar_keyboard_activation
           zoom_steps_return_to_fit_width thumbnail::tests pdf_search_
           highlight_keyboard_retries highlight_toolbar_supports
