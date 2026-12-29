@@ -18,7 +18,7 @@
     let exportNote = $state<HTMLAnchorElement>()!;
     let showPrompts = $state(false);
     const notePages = $derived.by(() => {
-        const matches = reading.note.matchAll(/\bp\.\s*(\d+)\b/gi);
+        const matches = reading.note.matchAll(/\bpp?\.\s*(\d+)\b/gi);
         const valid = Array.from(matches, (match) => Number(match[1])).filter(
             (page) => page > 0 && page <= w.paper.pages
         );
@@ -244,6 +244,7 @@
                     {/if}
                 </div>
             {:else}
+                <div class="crow" aria-hidden="true"></div>
                 <p class="muted">Questions about {w.paper.shortTitle}</p>
                 {#each prompts as prompt}
                     <button class="prompt" onclick={() => send(prompt.question)}>
@@ -450,6 +451,42 @@
         overflow: auto;
         scrollbar-width: thin;
         overflow-wrap: anywhere;
+    }
+
+    .crow {
+        position: relative;
+        width: min(50%, 10em);
+        aspect-ratio: 1;
+        margin: auto;
+        background: var(--text);
+        mask: url('/raven.svg') center / contain no-repeat;
+    }
+
+    /* The eye is a separate circle in the mark's 408-unit viewBox. */
+    .crow::after {
+        content: '';
+        position: absolute;
+        inset: 55% auto auto 44.74%;
+        width: 6%;
+        height: 6%;
+        background: #00efb5;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .crow::after {
+            animation: blink 5s infinite;
+        }
+    }
+
+    @keyframes blink {
+        47%,
+        51% {
+            background: #00efb5;
+        }
+        48%,
+        50% {
+            background: black;
+        }
     }
 
     .question,

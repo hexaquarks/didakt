@@ -298,6 +298,9 @@ impl Workspace {
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
         self.artwork.get_mut().renderer = graphics.thumbnail_renderer();
+        self.assistant
+            .crow
+            .set_renderer(graphics.thumbnail_renderer());
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -347,6 +350,7 @@ impl Workspace {
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
         self.artwork.get_mut().flush(writer)?;
+        self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
         self.dashboard.thumbnails.get_mut().flush(writer)
@@ -412,9 +416,11 @@ impl Workspace {
         let preview = self.discovery.preview.get_mut().shutdown(writer);
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
+        let crow = self.assistant.crow.shutdown(writer);
         self.artwork.get_mut().begin_frame(false);
         let artwork = self.artwork.get_mut().flush(writer);
-        reader.and(preview).and(thumbnails).and(artwork)
+
+        reader.and(preview).and(thumbnails).and(crow).and(artwork)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -570,6 +576,11 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let information_changed = self.cite.is_none()
+            && self
+                .paper_information
+                .as_mut()
+                .is_some_and(|dialog| dialog.poll(now));
         let viewer_changed = self
             .reader
             .as_mut()
@@ -665,6 +676,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || information_changed
             || viewer_changed
             || reader_changed
             || selection_moved
@@ -679,6 +691,7 @@ impl Workspace {
             || favorites_changed
             || inbox_changed
             || self.pdf_loading.needs_redraw(now)
+            || (self.assistant.crow.needs_redraw(now) && !self.overlay_open())
     }
 
     fn finish_pending_quit(&mut self) {
@@ -928,6 +941,7 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
+        self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);
@@ -985,7 +999,14 @@ impl Workspace {
 
     fn handle_assistant_key(&mut self, key: KeyEvent) -> bool {
         let (assistant, paper) = self.assistant_with_paper();
-        assistant.handle_chat_key(key, paper)
+        match assistant.handle_chat_key(key, paper) {
+            crate::assistant::ChatKey::Ignored => false,
+            crate::assistant::ChatKey::Handled => true,
+            crate::assistant::ChatKey::ChooseLevel => {
+                self.choice_picker = Some(choice_picker::Picker::explanation_level(assistant));
+                true
+            }
+        }
     }
 
     fn assistant_with_paper(&mut self) -> (&mut Assistant, Option<ChatPaper<'_>>) {

@@ -2,7 +2,7 @@
     import { ArrowUpRight, Folder, X } from '@lucide/svelte';
     import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
-    import { providers, type Provider } from './catalog';
+    import { providers, subjects, type Provider } from './catalog';
     import { citationFor, styles, type Style } from './citations';
     import { doi, matchesPaper, paperById } from './papers';
     import { useWorkspace, type Dialog } from './workspace.svelte';
@@ -206,6 +206,17 @@
     }
 
     function navigate(event: KeyboardEvent) {
+        if (kind === 'paper' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            if (event.key === 'y') {
+                event.preventDefault();
+                w.dialog = 'cite';
+            } else if (event.key === 'd' && !paper.sample) {
+                event.preventDefault();
+                dialog.querySelector<HTMLButtonElement>('.doi .copy')?.click();
+            }
+            return;
+        }
+
         if (kind === 'providers') {
             const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.providers button'));
             const current = options.findIndex((button) => document.activeElement === button);
@@ -536,14 +547,49 @@
             </div>
         </form>
     {:else if kind === 'paper'}
-        <p>{paper.title}</p>
-        <p class="authors">{paper.authors.join(', ')}</p>
-        <p>{paper.sample ? 'Fictional sample' : 'PLOS ONE ' + paper.issue}, {paper.year}</p>
-        <p class="summary">{paper.summary}</p>
-        {#if !paper.sample}<a href={'https://doi.org/' + doi(paper)} target="_blank" rel="noreferrer">
-                {doi(paper)}
-                <ArrowUpRight size={14} />
-            </a>{/if}
+        <article class="paper-details">
+            <strong>{paper.title}</strong>
+            <p class="authors">{paper.authors.join(', ')}</p>
+            <div class="reading">
+                <section>
+                    <h4>Abstract</h4>
+                    <p class="summary">{paper.summary}</p>
+                </section>
+                <dl>
+                    <dt>◷ Published</dt>
+                    <dd>{paper.sample ? paper.year : paper.published}</dd>
+                    <dt>↗ Source</dt>
+                    <dd>
+                        {#if paper.sample}
+                            Fictional sample
+                        {:else}
+                            <a
+                                href={'https://europepmc.org/article/PMC/' + paper.pmcid}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Europe PMC {paper.pmcid}
+                                <ArrowUpRight size={14} />
+                            </a>
+                        {/if}
+                    </dd>
+                    {#if !paper.sample}
+                        <dt>▤ Venue</dt>
+                        <dd>PLOS ONE {paper.issue}</dd>
+                        <dt># DOI</dt>
+                        <dd class="doi">
+                            <a href={'https://doi.org/' + doi(paper)} target="_blank" rel="noreferrer">
+                                {doi(paper)}
+                                <ArrowUpRight size={14} />
+                            </a>
+                            <CopyButton value={'https://doi.org/' + doi(paper)} label="Copy DOI link" />
+                        </dd>
+                    {/if}
+                    <dt>◇ Subjects</dt>
+                    <dd>{paper.subjects.map((code) => subjects[code] ?? code).join(', ')}</dd>
+                </dl>
+            </div>
+        </article>
         <div class="choices">
             <button onclick={() => (w.dialog = 'cite')}>Cite paper</button>
             <button class="t-action" onclick={() => w.openPaper(paper.id)}>Open paper</button>
@@ -656,8 +702,59 @@
         color: var(--lavender);
     }
 
+    dialog:has(.paper-details) {
+        width: min(110ch, 100% - 32px);
+    }
+
+    .paper-details {
+        user-select: text;
+    }
+
+    .reading {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+        gap: 3ch;
+        border-block: 1px solid var(--muted-terminal);
+        padding-block: 1.2em;
+        margin-bottom: 1em;
+    }
+
+    .reading h4,
+    .reading dt {
+        color: var(--cyan);
+        font: 600 1em var(--mono);
+    }
+
+    .reading dl {
+        border-left: 1px solid var(--muted-terminal);
+        padding-left: 2ch;
+    }
+
+    .reading dd {
+        margin: 0.35em 0 1em;
+    }
+
+    .doi {
+        display: flex;
+        align-items: center;
+    }
+
     .summary {
-        color: var(--meta);
+        -webkit-user-select: text;
+        user-select: text;
+        line-height: 1.6;
+    }
+
+    @media (max-width: 800px) {
+        .reading {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 1em;
+        }
+
+        .reading dl {
+            border: 0;
+            padding: 0;
+        }
     }
 
     .options button,

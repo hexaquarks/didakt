@@ -281,6 +281,8 @@
         width: 28px;
         display: grid;
         place-items: center;
+        color: var(--cyan);
+        background: var(--select);
     }
 
     .tabs {
@@ -367,6 +369,29 @@
     .row:focus-within {
         background: var(--select);
         color: var(--cyan);
+    }
+
+    @media (hover: hover) {
+        .row:hover:not(:focus-within, :has([aria-current])) {
+            background: #353c4a;
+        }
+
+        .drawer .row :is(.jump, .fold):enabled:hover {
+            background: transparent;
+        }
+
+        .drawer .tabs [aria-pressed='true']:enabled:hover {
+            background: #374e69;
+            color: var(--cyan);
+        }
+    }
+
+    @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+        .row,
+        .tabs button,
+        .filter button {
+            transition: background-color 120ms ease-out;
+        }
     }
 
     .rows p {

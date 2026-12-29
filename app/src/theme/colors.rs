@@ -21,6 +21,12 @@ impl Theme {
     }
 
     fn color(&self, role: Color) -> Color {
+        if std::ptr::eq(self, &DIDAKT)
+            && let Some(color) = didakt_role_color(role)
+        {
+            return color;
+        }
+
         match role {
             CANVAS => self.background,
             ELEVATED => self.elevated,
@@ -29,14 +35,14 @@ impl Theme {
             MENU if self.selection == self.elevated => self.background,
             MENU => self.selection,
             FOCUS_TINT => self.hover,
-            DIVIDER => self.divider,
+            DIVIDER | READING_TRACK => self.divider,
             TEXT | HOVER_TEXT => self.foreground,
-            MUTED | SCROLLBAR => self.subdued,
-            ACCENT => self.primary,
+            MUTED | METADATA | SCROLLBAR => self.subdued,
+            ACCENT | REFERENCE_TEXT => self.primary,
             LAVENDER => self.secondary,
-            TEAL => self.tertiary,
-            PRIMARY_ACTION => self.success,
-            ERROR => self.error,
+            TEAL | READING_FILL => self.tertiary,
+            PRIMARY_ACTION | GREEN => self.success,
+            ERROR | CHAT_STRONG => self.error,
             ATTENTION | HOVER_ATTENTION => self.warning,
             BUTTON => self.button,
             KEYCAP => self.keycap,
@@ -157,12 +163,13 @@ impl Theme {
 
         // A thin scrollbar uses the same glyph for its thumb and track.
         // Boost only the thumb so the track cannot become the same color.
-        if cell.symbol() == "▕" && matches!(ink, DIVIDER | SELECTION) {
+        let track_ink = matches!(ink, DIVIDER | READING_TRACK | SELECTION);
+        if cell.symbol() == "▕" && track_ink {
             return;
         }
 
         // A tinted surface can leave both neutral text colors below the contrast threshold.
-        if surface == TEXT_SELECTION || (tint_hover && !matches!(ink, DIVIDER | SELECTION)) {
+        if surface == TEXT_SELECTION || (tint_hover && !track_ink) {
             cell.fg = readable_tone(cell.fg, cell.bg);
         } else if surface == PICKER_SELECTION && self.selection == self.elevated {
             (cell.fg, cell.bg) = self.filled(self.primary);
@@ -172,7 +179,7 @@ impl Theme {
             if contrast(cell.fg, cell.bg) < INDICATOR_CONTRAST {
                 cell.fg = self.foreground;
             }
-        } else if ink != DIVIDER && ink != SELECTION && cell.symbol() != " " {
+        } else if !track_ink && cell.symbol() != " " {
             cell.fg = self.ink(cell.fg, cell.bg);
         }
     }
@@ -199,6 +206,23 @@ impl Theme {
             self.background
         }
     }
+}
+
+// Didakt gives these roles their own colors. The other palettes still share
+// their existing text, accent, control and hover colors across these roles.
+fn didakt_role_color(role: Color) -> Option<Color> {
+    let color = match role {
+        METADATA | CHAT_STRONG | REFERENCE_TEXT | GREEN | READING_FILL | READING_TRACK => role,
+        FOCUS_TINT => Color::Rgb(53, 76, 102),
+        SCROLLBAR => Color::Rgb(108, 112, 134),
+        HOVER_DIALOG_ROW => Color::Rgb(37, 39, 52),
+        HOVER_BUTTON => Color::Rgb(44, 46, 52),
+        HOVER_TEXT => Color::Rgb(248, 249, 255),
+        HOVER_ATTENTION => Color::Rgb(255, 208, 137),
+        _ => return None,
+    };
+
+    Some(color)
 }
 
 fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool) {
@@ -321,6 +345,26 @@ fn luminance(color: Color) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn didakt_paints_the_original_colors_for_its_visual_roles() {
+        let palette = ThemeName::default().palette();
+        for (role, expected) in [
+            (FOCUS, Color::Rgb(104, 226, 251)),
+            (TEXT, Color::Rgb(228, 229, 237)),
+            (METADATA, Color::Rgb(162, 168, 189)),
+            (PRIMARY_ACTION, Color::Rgb(161, 222, 112)),
+            (DIVIDER, Color::Rgb(60, 62, 73)),
+            (SELECTION, Color::Rgb(43, 44, 52)),
+            (FOCUS_TINT, Color::Rgb(53, 76, 102)),
+            (HOVER_ROW, Color::Rgb(26, 28, 36)),
+            (HOVER_DIALOG_ROW, Color::Rgb(37, 39, 52)),
+            (HOVER_BUTTON, Color::Rgb(44, 46, 52)),
+            (HOVER_TEXT, Color::Rgb(248, 249, 255)),
+        ] {
+            assert_eq!(palette.color(role), expected, "{role:?}");
+        }
+    }
 
     #[test]
     fn solarized_focus_stands_out_on_a_dialog() {

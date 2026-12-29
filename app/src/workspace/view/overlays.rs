@@ -75,7 +75,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
             }
             Overlay::Cite(dialog) => dialog.draw(frame),
             Overlay::PaperInformation(dialog) => {
-                dialog.draw(frame, workspace.graphics.borrow().doi_feedback());
+                dialog.draw(frame, workspace.graphics.borrow().paper_feedback());
             }
             Overlay::Providers(dialog) => dialog.draw(frame),
             Overlay::Choice(dialog) => dialog.draw(frame),

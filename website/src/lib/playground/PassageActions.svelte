@@ -1,5 +1,6 @@
 <script lang="ts">
     import { inks, intersects, samePassage, selectedPassage, type Ink, type Passage } from './highlights';
+    import { byline } from './papers';
     import { useWorkspace } from './workspace.svelte';
 
     let { scroll }: { scroll?: HTMLElement } = $props();
@@ -65,12 +66,31 @@
         w.appendNote(fragments[0].page, '“' + text + '”');
     }
 
+    function quoteWithSource() {
+        if (!passage) {
+            return;
+        }
+
+        const { text, fragments } = passage;
+        const first = fragments[0].page;
+        const last = fragments[fragments.length - 1].page;
+        const pages = first === last ? `p. ${first}` : `pp. ${first}–${last}`;
+        const source = `${byline(w.paper)}, ${w.paper.pmcid || w.paper.id}, PDF ${pages}`;
+        const separator = w.reading.note ? '\n\n' : '';
+
+        clearSelection();
+        w.appendNoteBlock(`${separator}> ${text}\n\n${source}\n`);
+        w.noteAppendFocus = w.focusChange;
+    }
+
     export function key(key: string) {
         if (!passage) {
             return false;
         }
 
-        if (key === 'h') {
+        if (key === 'T' && !choosing) {
+            quoteWithSource();
+        } else if (key === 'h') {
             apply(w.ink);
         } else if (key === 'c') {
             choosing = !choosing;
@@ -129,6 +149,7 @@
         </button>
     {/if}
     <button onmousedown={keepSelection} onclick={addNote}>Add to notes</button>
+    <button onmousedown={keepSelection} onclick={quoteWithSource}>Quote with source</button>
 {:else}
     <button onclick={() => w.returnToCollection()}><kbd>Esc</kbd> Back</button>
     <button onclick={() => w.actionFor(w.activeId)}><kbd>a</kbd> Actions</button>

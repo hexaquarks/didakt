@@ -1,6 +1,7 @@
 // Adapted from Texo 0.4.0 chat_view.rs and chat_transcript.rs. See LICENSE.
 
 mod composer;
+pub(super) mod crow;
 mod history;
 pub(super) mod selection;
 mod viewport;
@@ -17,6 +18,7 @@ use ratatui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::loading;
 use crate::markdown::{self, SoftWraps, wrap_text};
 use crate::theme;
 use selection::VisibleText;
@@ -24,7 +26,7 @@ use selection::VisibleText;
 pub(super) use self::composer::DraftRows;
 pub(super) use self::viewport::Transcript;
 use super::citations::{self, Link};
-use super::prompt::{ExplanationLevel, Turn};
+use super::prompt::Turn;
 use super::provider::has_inline_pdf_citation;
 use super::session::{AnswerJob, Conversation, Notice, PendingReply};
 use super::usage::{Usage, UsageLabel};
@@ -50,7 +52,6 @@ const CHAT_TAB_SPACES: &str = "    ";
 const REPLY_PREVIEW_ROWS: usize = 4;
 const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
-const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 impl Assistant {
     pub fn draw(
@@ -138,6 +139,10 @@ impl Assistant {
         } else {
             conversation.transcript.take();
             self.citations.borrow_mut().hide();
+
+            if !(focused && self.command_suggestions_open()) {
+                self.crow.draw(frame, layout.history);
+            }
         }
 
         frame.render_widget(feedback, layout.feedback);
@@ -176,13 +181,7 @@ impl Assistant {
         );
         self.selection.borrow_mut().update(frame, visible);
         if !layout.status.is_empty() {
-            draw_chat_status(
-                frame,
-                inner,
-                self.model_label(),
-                self.status_level(),
-                self.usage,
-            );
+            draw_chat_status(frame, inner, self.model_label(), self.usage);
         }
 
         if focused && !self.is_pending() {
@@ -264,11 +263,21 @@ impl Assistant {
             return Paragraph::new(label);
         }
 
-        let Some(notice) = self.notice() else {
-            return Paragraph::default();
-        };
-        let (marker, style) = notice_style(notice);
-        wrapped(format!("{marker}{notice}")).style(style)
+        let mut lines = Vec::new();
+        if let Some(notice) = self.notice() {
+            let (marker, style) = notice_style(notice);
+            lines.push(Line::styled(format!("{marker}{notice}"), style));
+        }
+
+        if let Some(chat) = self.conversation()
+            && chat.level_changed.is_some()
+        {
+            let level = chat.selected_level.unwrap_or(self.default_level);
+            let label = format!("Explanation level: {}", level.label());
+            lines.push(Line::styled(label, theme::muted()));
+        }
+
+        wrapped(lines)
     }
 }
 
@@ -312,7 +321,11 @@ impl<'a> ChatLayout<'a> {
             && (MIN_TRANSCRIPT_ROWS..=MIN_TRANSCRIPT_WITH_HEADING_ROWS).contains(&remaining);
         let status_height = u16::from(remaining > 0 && !omit_status);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
-        let composer_gap = if has_transcript && spare_rows >= MIN_TRANSCRIPT_ROWS {
+        // Use the gap for temporary feedback unless the jump-to-bottom control needs it.
+        let level_in_gap = conversation.level_changed.is_some()
+            && feedback_height > 0
+            && !conversation.transcript.borrow().paused();
+        let composer_gap = if has_transcript && spare_rows >= MIN_TRANSCRIPT_ROWS && !level_in_gap {
             COMPOSER_GAP_ROWS
         } else {
             0
@@ -386,13 +399,7 @@ impl<'a> ChatLayout<'a> {
     }
 }
 
-pub(super) fn draw_chat_status(
-    frame: &mut Frame,
-    chat: Rect,
-    model: &str,
-    selected_level: Option<ExplanationLevel>,
-    usage: Usage,
-) {
+pub(super) fn draw_chat_status(frame: &mut Frame, chat: Rect, model: &str, usage: Usage) {
     // Anchor the label independently of the draft height, including while the picker is open.
     let Some(row) = chat.rows().next_back() else {
         return;
@@ -402,25 +409,7 @@ pub(super) fn draw_chat_status(
     let padded = chat.width >= WIDE_STATUS_WIDTH
         || (chat.width >= MIN_PADDED_COMPOSER_WIDTH && chat.height >= empty_input_height);
     let area = row.inner(Margin::new(u16::from(padded), 0));
-    let available = area.width.saturating_sub(model.cell_width());
-    let level = selected_level.map(|level| status_level_label(level, available));
-    let level_width = level.map_or(0, |text| text.cell_width() + 1);
-    let area = draw_usage(frame, area, model.cell_width() + level_width, usage);
-
-    let model_area = if let Some(level_text) = level {
-        let label = Line::styled(format!(" {level_text}"), theme::muted());
-
-        let [model_area, level_area] = Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Length(label.width() as u16),
-        ])
-        .areas(area);
-
-        frame.render_widget(label, level_area);
-        model_area
-    } else {
-        area
-    };
+    let model_area = draw_usage(frame, area, model.cell_width(), usage);
 
     // Drop the provider prefix before clipping the model version.
     let model = if model.cell_width() > model_area.width {
@@ -461,21 +450,6 @@ fn draw_usage(frame: &mut Frame, area: Rect, reserved: u16, usage: Usage) -> Rec
         area,
     );
     remaining
-}
-
-fn status_level_label(level: ExplanationLevel, available: u16) -> &'static str {
-    // Leave one cell between the model and the level.
-    if level.label().cell_width() < available {
-        return level.label();
-    }
-
-    match level {
-        ExplanationLevel::Beginner => "Beg.",
-        ExplanationLevel::Novice => "Nov.",
-        ExplanationLevel::Intermediate => "Int.",
-        ExplanationLevel::Advanced => "Adv.",
-        ExplanationLevel::Expert => "Exp.",
-    }
 }
 
 fn feedback_capacity(area: Rect) -> u16 {
@@ -618,9 +592,9 @@ impl AnswerJob {
 }
 
 fn thinking_frame(step: u128) -> &'static str {
-    let frame = (step % THINKING_FRAMES.len() as u128) as usize;
+    let frame = (step % loading::FRAMES.len() as u128) as usize;
 
-    THINKING_FRAMES[frame]
+    loading::FRAMES[frame]
 }
 
 pub(super) fn findings_rows(

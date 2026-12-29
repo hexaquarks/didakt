@@ -522,6 +522,30 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     };
 
     let child = title_point(&workspace, "Findings");
+    let backdrop = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        terminal.backend().buffer()[child].bg
+    };
+    let resting = backdrop(&workspace);
+    mouse(
+        &mut workspace,
+        child,
+        MouseEventKind::Moved,
+        KeyModifiers::NONE,
+    );
+    assert_ne!(backdrop(&workspace), resting);
+    assert_eq!(workspace.active_document().unwrap().2, source.position);
+    assert!(workspace.focus.get() == crate::workspace::Focus::Content);
+
+    mouse(
+        &mut workspace,
+        Position::new(0, 0),
+        MouseEventKind::Moved,
+        KeyModifiers::NONE,
+    );
+    assert_eq!(backdrop(&workspace), resting);
+
     assert_eq!(click(&mut workspace, child), 2);
     let target = workspace.active_document().unwrap().2;
     assert_eq!(target.pdf_scroll_row, 450_000);

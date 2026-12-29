@@ -150,6 +150,7 @@ struct PaperEditor {
     markdown: MarkdownEditor,
     saved_text: Option<String>,
     conflict: bool,
+    quote_blocked: bool,
 }
 
 pub(super) struct MarkdownEditor {
@@ -298,6 +299,33 @@ impl Notes {
 
     pub(super) fn can_link_page(&self, paper: &PaperId) -> bool {
         self.page_editor(paper).is_some()
+    }
+
+    pub(super) fn append_quote(
+        &mut self,
+        paper: &PaperId,
+        quote: &str,
+        mode: EditorInputMode,
+    ) -> bool {
+        let Some(draft) = self.draft.as_mut().filter(|draft| &draft.paper.id == paper) else {
+            return false;
+        };
+        let Ok(editor) = &mut draft.editor else {
+            return false;
+        };
+
+        // An open fence or HTML block can swallow the link. Check before changing
+        // the editor so the selection and undo history survive a rejected quote.
+        let mut combined = editor.markdown.source();
+        combined.push_str("\n\n");
+        combined.push_str(quote);
+        editor.quote_blocked = !notebook_sources::links(&combined)
+            .any(|(range, source)| range.end == combined.len() && source.paper_id() == paper);
+        if editor.quote_blocked {
+            return false;
+        }
+
+        self.append_passage(paper, quote, mode)
     }
 
     pub(super) fn append_passage(
@@ -611,6 +639,12 @@ impl Notes {
             && let Err(error) = &draft.editor
         {
             return Some(format!("Could not load notes: {error}"));
+        }
+
+        if let Ok(editor) = &draft.editor
+            && editor.quote_blocked
+        {
+            return Some("Close the open Markdown block before quoting".into());
         }
 
         if let Ok(editor) = &draft.editor
@@ -1065,6 +1099,7 @@ impl Draft {
     fn mark_changed(&mut self) {
         if let Ok(editor) = &mut self.editor {
             editor.markdown.invalidate();
+            editor.quote_blocked = false;
         }
 
         self.save = SaveState::Pending(Instant::now() + AUTOSAVE_DELAY);
@@ -1180,6 +1215,7 @@ fn read_editor(
         markdown: MarkdownEditor::with_hybrid(text, Hybrid::new(paper, page_count)),
         saved_text,
         conflict,
+        quote_blocked: false,
     })
 }
 

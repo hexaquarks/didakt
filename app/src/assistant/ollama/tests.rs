@@ -278,7 +278,6 @@ fn chat_streams_structured_text_and_rechecks_local_routing() {
                     frame,
                     frame.area(),
                     MODEL,
-                    None,
                     *usage.borrow(),
                 );
             })

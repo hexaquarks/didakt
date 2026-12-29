@@ -729,7 +729,7 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
     graphics.selection.picker = picker;
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
-    assert_eq!(picker.as_size(), ratatui::layout::Size::new(12, 4));
+    assert_eq!(picker.as_size(), ratatui::layout::Size::new(16, 5));
     assert_eq!(graphics.picker_image.as_ref().unwrap().area, picker);
     graphics.flush(&mut Vec::new()).unwrap();
     assert!(graphics.herdr_placements != original);

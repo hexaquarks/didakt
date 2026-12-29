@@ -2652,7 +2652,7 @@ fn open_sections_distinguishes_keyboard_focus_in_solarized() {
     for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
         workspace.editor_settings.theme = name;
         let open = icon(&workspace);
-        assert_eq!(open.symbol(), "▾");
+        assert_eq!(open.symbol(), "▸");
 
         let reader = workspace.reader.as_ref().unwrap();
         reader.toolbar_focus.set(Some(sections));
@@ -3052,6 +3052,236 @@ fn focused_sections_close_without_saving_the_underlying_selection() {
     assert!(render(&workspace).contains("No sections"));
 }
 
+fn quote_by_keyboard(workspace: &mut Workspace) {
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    wait_for_frame(workspace, |frame| frame.contains("Selected"));
+    press(workspace, KeyCode::Char('T'));
+    assert!(workspace.graphics.borrow().picker_open());
+    press(workspace, KeyCode::Up);
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn quote_with_source_accepts_keyboard_selection_before_its_scroll_is_painted() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+
+    // A keyboard reveal can update the requested row before its raster arrives.
+    let reader = workspace.reader.as_mut().unwrap();
+    let mut pending = reader.position;
+    pending.pdf_scroll_row += 1;
+    reader.manual_move(pending);
+    assert!(!workspace.graphics.borrow().presented_request(pending));
+
+    press(&mut workspace, KeyCode::Char('T'));
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+
+    assert!(workspace.notes.visible);
+    workspace.notes.flush().unwrap();
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let note = store.read(&id).unwrap().unwrap();
+    assert!(note.contains("(didakt://arxiv/2501.01234/v1?p=1)"));
+}
+
+#[test]
+fn quote_with_source_reveals_hidden_notes_and_follows_the_cached_edition() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, first) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    let stale = open_highlight_picker(&mut workspace);
+
+    let second = PaperId::new(first.work_id(), NonZeroU32::new(2).unwrap());
+    fs::write(
+        profile.path().join("pdf").join(format!("{second}.pdf")),
+        pdf,
+    )
+    .unwrap();
+    workspace.open(test_paper(second.clone()));
+    wait_for_pdf(&mut workspace);
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .passage_action_at(stale)
+            .is_none()
+    );
+
+    workspace.citations.visible = true;
+    workspace.toggle_workspace_expansion();
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.notes.visible);
+    quote_by_keyboard(&mut workspace);
+
+    let frame = render(&workspace);
+    assert!(frame.contains("PDF p. 1"), "{frame}");
+    assert!(workspace.notes.visible);
+    assert!(workspace.zoom.is_none());
+    assert!(!workspace.showing_citations());
+    assert!(!workspace.pdf_selection_active());
+
+    workspace.notes.flush().unwrap();
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    assert!(store.read(&first).unwrap().is_none());
+    let note = store.read(&second).unwrap().unwrap();
+    assert!(note.starts_with("\n> "), "{note}");
+    assert!(
+        note.contains("author, 1970, 2501.01234v2, PDF p. 1"),
+        "{note}"
+    );
+    assert!(note.contains("(didakt://arxiv/2501.01234/v2?p=1)"));
+
+    workspace
+        .reader
+        .as_mut()
+        .unwrap()
+        .jump_to_page(2, workspace.graphics.get_mut());
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    let link = Rect::new(0, 0, WIDTH, HEIGHT)
+        .positions()
+        .find(|&point| workspace.notes.page_link_at(point).is_some())
+        .expect("source in the visible note");
+    mouse(
+        &mut workspace,
+        link,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    let (paper, _, position) = workspace.active_document().unwrap();
+    assert_eq!(paper.id, second);
+    assert_eq!(position.page, 1);
+}
+
+#[test]
+fn quote_with_source_keeps_an_open_draft_and_recovers_after_conflict() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    workspace.notes.visible = true;
+    workspace.attach_notes();
+    workspace.focus_pane(super::Focus::Assistant);
+    let draft = "Keep my draft.\n".repeat(40);
+    assert!(workspace.handle_paste(draft.clone()));
+    workspace.focus_pane(super::Focus::Content);
+
+    open_highlight_picker(&mut workspace);
+    let point = Rect::new(0, 0, WIDTH, HEIGHT)
+        .positions()
+        .find(|&point| {
+            matches!(
+                workspace.graphics.borrow().passage_action_at(point),
+                Some(crate::page_graphics::PassageAction::QuoteWithSource { .. })
+            )
+        })
+        .unwrap();
+    mouse(
+        &mut workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.notes.visible);
+    let frame = render(&workspace);
+    assert!(frame.contains("PDF p. 1"), "{frame}");
+
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let path = store.path(&id).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "External edit").unwrap();
+    assert!(workspace.notes.flush().is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "External edit");
+
+    fs::remove_file(&path).unwrap();
+    workspace.notes.flush().unwrap();
+    let text = store.read(&id).unwrap().unwrap();
+    assert!(text.starts_with(&draft));
+    assert_eq!(text.matches("didakt://").count(), 1);
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    workspace.notes.flush().unwrap();
+    assert_eq!(store.read(&id).unwrap().unwrap(), draft);
+}
+
+#[test]
+fn quote_with_source_keeps_literal_text_and_links_the_first_page_of_a_range() {
+    use super::notebook_sources::{SourceLink, links};
+
+    let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    let passage = "A  B\n[wrong](didakt://arxiv/2501.01234/v2?p=4)\n\nC";
+    let quote = SourceLink::quote(&paper, 2, 4, passage).unwrap();
+    assert!(quote.starts_with("> A  B\n> "), "{quote}");
+    assert!(quote.contains("PDF pp. 2–4"));
+    let sources = links(&quote).collect::<Vec<_>>();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].1.paper_id(), &paper.id);
+    assert_eq!(sources[0].1.page().unwrap().get(), 2);
+}
+
+#[test]
+fn quote_with_source_renders_pdf_punctuation_as_text() {
+    use super::notebook_sources::SourceLink;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    workspace.notes.visible = true;
+    workspace.attach_notes();
+
+    let passage = "See [1] and [2]\n# Results\n&amp; and $x$\n1. Estimate\n- **uncertain**";
+    let quote = SourceLink::quote(&test_paper(id.clone()), 1, 2, passage).unwrap();
+    assert!(
+        workspace
+            .notes
+            .append_quote(&id, &quote, super::EditorInputMode::Standard)
+    );
+
+    let rendered = render(&workspace);
+    assert!(rendered.contains("PDF pp. 1–2"), "{rendered}");
+    for line in passage.lines() {
+        assert!(rendered.contains(line), "{rendered}");
+    }
+}
+
+#[test]
+fn quote_with_source_preserves_selection_until_a_draft_block_is_closed() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    workspace.notes.visible = true;
+    workspace.attach_notes();
+    workspace.focus_pane(super::Focus::Assistant);
+    let draft = "~~~text\nWork in progress";
+    assert!(workspace.handle_paste(draft.into()));
+    workspace.focus_pane(super::Focus::Content);
+
+    quote_by_keyboard(&mut workspace);
+    assert!(workspace.notes.error().unwrap().contains("Markdown block"));
+    assert!(workspace.graphics.borrow().selected_passage().is_some());
+    workspace.notes.flush().unwrap();
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    assert_eq!(store.read(&id).unwrap().unwrap(), draft);
+
+    assert!(workspace.handle_paste("\n~~~".into()));
+    assert!(workspace.notes.error().is_none());
+    workspace.focus_pane(super::Focus::Content);
+    press(&mut workspace, KeyCode::Char('T'));
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+    let frame = render(&workspace);
+    assert!(frame.contains("PDF p. 1"), "{frame}");
+    assert!(!workspace.pdf_selection_active());
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    workspace.notes.flush().unwrap();
+    assert_eq!(store.read(&id).unwrap().unwrap(), format!("{draft}\n~~~"));
+}
+
 #[test]
 fn passage_notes_wait_for_keyboard_extraction_and_append_once() {
     use crate::paper_notes::PaperNotes;
@@ -3077,6 +3307,24 @@ fn passage_notes_wait_for_keyboard_extraction_and_append_once() {
     let text = store.read(&id).unwrap().unwrap();
     assert_eq!(text.trim().chars().count(), 1);
     assert_eq!(text, format!("\n{}\n\n", text.trim()));
+}
+
+#[test]
+fn quote_with_source_keeps_the_selection_when_notes_cannot_load() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let path = store.path(&id).unwrap();
+    fs::create_dir_all(&path).unwrap();
+
+    quote_by_keyboard(&mut workspace);
+
+    assert!(workspace.notes.visible);
+    assert!(workspace.notes.error().is_some());
+    assert!(workspace.graphics.borrow().selected_passage().is_some());
+    assert!(path.is_dir());
 }
 
 #[test]

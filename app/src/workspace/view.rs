@@ -305,6 +305,13 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         .borrow_mut()
         .begin_frame(workspace.overlay_open());
     workspace.dashboard.begin_frame(workspace.overlay_open());
+    let inbox = workspace.inbox.count();
+    let loading = if inbox == super::inbox::badge::Count::Loading && !layout.tree.is_empty() {
+        workspace.pdf_loading.sidebar_glyph(layout.tree)
+    } else {
+        None
+    };
+
     workspace.sidebar.draw(
         frame,
         layout.content_pane(layout.tree),
@@ -312,7 +319,8 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         super::sidebar::Presentation {
             counts: super::sidebar::Counts {
                 saved: workspace.dashboard.saved_count(),
-                latest_inbox_day: workspace.inbox.view.latest_day,
+                inbox,
+                loading,
                 up_next: workspace.dashboard.queue.up_next_count(),
             },
             active: workspace.destination,
@@ -400,6 +408,8 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         menu.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.paper_information {
         hover.paint(frame, dialog.copy.get());
+        hover.paint(frame, dialog.copy_text.get());
+        hover.paint(frame, dialog.cite.get());
         hover.paint(frame, dialog.close.get());
     } else if let Some(help) = &workspace.shortcuts {
         help.hover_actions(frame, &hover);

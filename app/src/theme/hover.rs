@@ -7,17 +7,17 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, ATTENTION, BUTTON, CANVAS, DIALOG_BACKGROUND, ERROR, HOVER_ROW, KEYCAP, MUTED,
-    PRIMARY_ACTION, TEXO, TEXT,
+    ACCENT, ATTENTION, BUTTON, CANVAS, DIALOG_BACKGROUND, DIDAKT, ERROR, HOVER_ROW, KEYCAP,
+    METADATA, MUTED, PRIMARY_ACTION, TEXT,
 };
 
 pub(super) const HOVER_DIALOG_ROW: Color = Color::Indexed(6);
-pub(super) const HOVER_KEYCAP: Color = TEXO.hover_keycap;
+pub(super) const HOVER_KEYCAP: Color = DIDAKT.hover_keycap;
 pub(crate) const HOVER_BUTTON: Color = Color::Indexed(7);
 pub(super) const HOVER_TEXT: Color = Color::Indexed(8);
-pub(super) const HOVER_ACCENT: Color = TEXO.hover_primary;
-pub(super) const HOVER_PRIMARY: Color = TEXO.hover_success;
-pub(super) const HOVER_ERROR: Color = TEXO.hover_error;
+pub(super) const HOVER_ACCENT: Color = DIDAKT.hover_primary;
+pub(super) const HOVER_PRIMARY: Color = DIDAKT.hover_success;
+pub(super) const HOVER_ERROR: Color = DIDAKT.hover_error;
 pub(super) const HOVER_ON_PRIMARY: Color = Color::Indexed(9);
 pub(super) const HOVER_ON_ERROR: Color = Color::Indexed(10);
 pub(super) const HOVER_ON_ACCENT: Color = Color::Indexed(11);
@@ -90,7 +90,11 @@ impl Hover {
                 color => color,
             };
             cell.fg = match cell.fg {
-                MUTED if !matches!(cell.bg, super::SELECTION | super::PICKER_SELECTION) => TEXT,
+                MUTED | METADATA
+                    if !matches!(cell.bg, super::SELECTION | super::PICKER_SELECTION) =>
+                {
+                    TEXT
+                }
                 TEXT => HOVER_TEXT,
                 color => color,
             };
@@ -132,7 +136,7 @@ impl Hover {
                 PRIMARY_ACTION => HOVER_PRIMARY,
                 ERROR => HOVER_ERROR,
                 ATTENTION => HOVER_ATTENTION,
-                MUTED | TEXT => HOVER_TEXT,
+                MUTED | METADATA | TEXT => HOVER_TEXT,
                 CANVAS if cell.bg == PRIMARY_ACTION => HOVER_ON_PRIMARY,
                 CANVAS if cell.bg == ERROR => HOVER_ON_ERROR,
                 CANVAS if cell.bg == ACCENT => HOVER_ON_ACCENT,

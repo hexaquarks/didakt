@@ -91,7 +91,7 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Saved papers',
                 bindings: [
-                    ['i', 'Import from Zotero (source build)'],
+                    ['i', 'Import from Zotero'],
                     ['/', 'Search title, authors or paper ID'],
                     ['f', 'Choose saved subjects'],
                     ['c', 'Clear search and subjects'],
@@ -277,6 +277,7 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Conversation',
                 bindings: [
+                    ['/level', 'Choose explanation level'],
                     ['←/→', 'Change level with empty draft'],
                     ['prefix d / prefix i', 'Change level while typing'],
                     ['↑/↓', 'Scroll transcript'],

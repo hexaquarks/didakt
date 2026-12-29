@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-use crate::assistant::{ExplanationLevel, panel::draw_chat_status, usage::Usage};
+use crate::assistant::{panel::draw_chat_status, usage::Usage};
 use crate::{scrollbar::ListRows, theme};
 
 use super::{Command, LoginPrompt, ProviderDialog, Step};
@@ -177,13 +177,12 @@ impl ProviderDialog {
         frame: &mut Frame,
         chat: Rect,
         model: &str,
-        level: Option<ExplanationLevel>,
         usage: Usage,
     ) {
         self.close.set(Rect::default());
         self.scroll.borrow_mut().clear_geometry();
         let body = if self.picking_model() && !chat.is_empty() {
-            self.draw_model_panel(frame, theme::paper_side_content(chat), model, level, usage)
+            self.draw_model_panel(frame, theme::paper_side_content(chat), model, usage)
         } else {
             self.draw_centered_panel(frame)
         };
@@ -224,21 +223,14 @@ impl ProviderDialog {
         }
     }
 
-    fn draw_model_panel(
-        &self,
-        frame: &mut Frame,
-        chat: Rect,
-        model: &str,
-        level: Option<ExplanationLevel>,
-        usage: Usage,
-    ) -> Rect {
+    fn draw_model_panel(&self, frame: &mut Frame, chat: Rect, model: &str, usage: Usage) -> Rect {
         // Replace the composer while picking. Keep the committed model below the list.
         let status_height = u16::from(chat.height > 1);
         let bottom = chat.bottom() - status_height;
         let status = Rect::new(chat.x, bottom, chat.width, status_height);
         frame.render_widget(Clear, status);
         if !status.is_empty() {
-            draw_chat_status(frame, chat, model, level, usage);
+            draw_chat_status(frame, chat, model, usage);
         }
 
         let available = chat.height - status_height;
@@ -527,7 +519,7 @@ fn dialog_short_chat_uses_a_framed_model_picker() {
         terminal
             .draw(|frame| {
                 let chat = Rect::new(75, 1, 45, height - 2);
-                dialog.draw(frame, chat, "", None, Usage::default());
+                dialog.draw(frame, chat, "", Usage::default());
             })
             .unwrap();
         let screen = terminal.backend().to_string();
@@ -566,19 +558,19 @@ fn dialog_frame_and_keys() {
             Step::Message | Step::Saving => "Provider settings",
         };
         assert_dialog(title, "Esc", |frame| {
-            dialog.draw(frame, Rect::default(), "", None, Usage::default())
+            dialog.draw(frame, Rect::default(), "", Usage::default())
         });
     }
 
     dialog.step = Step::ChooseModel;
     dialog.models.clear();
     assert_dialog("Choose a model", "Retry", |frame| {
-        dialog.draw(frame, Rect::default(), "", None, Usage::default())
+        dialog.draw(frame, Rect::default(), "", Usage::default())
     });
 
     dialog.step = Step::Saving;
     crate::workspace::dialog_tests::assert_busy("Provider settings", |frame| {
-        dialog.draw(frame, Rect::default(), "", None, Usage::default())
+        dialog.draw(frame, Rect::default(), "", Usage::default())
     });
 }
 
@@ -594,7 +586,7 @@ mod tests {
         for width in [54, 8, 120] {
             let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
             terminal
-                .draw(|frame| dialog.draw(frame, Rect::default(), "", None, Usage::default()))
+                .draw(|frame| dialog.draw(frame, Rect::default(), "", Usage::default()))
                 .unwrap();
 
             let target = dialog.close.get();
@@ -656,7 +648,7 @@ mod tests {
         for width in [40, 92] {
             let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
             terminal
-                .draw(|frame| dialog.draw(frame, frame.area(), "", None, Usage::default()))
+                .draw(|frame| dialog.draw(frame, frame.area(), "", Usage::default()))
                 .unwrap();
 
             let screen = terminal.backend().to_string();
@@ -684,7 +676,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 17)).unwrap();
             terminal
                 .draw(|frame| {
-                    dialog.draw(frame, frame.area(), "", None, Usage::default());
+                    dialog.draw(frame, frame.area(), "", Usage::default());
                 })
                 .unwrap();
 
@@ -707,7 +699,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, 17)).unwrap();
             terminal
                 .draw(|frame| {
-                    dialog.draw(frame, frame.area(), "", None, Usage::default());
+                    dialog.draw(frame, frame.area(), "", Usage::default());
                 })
                 .unwrap();
 
@@ -741,7 +733,7 @@ mod tests {
                         } else {
                             frame.area()
                         };
-                        dialog.draw(frame, chat, "", None, Usage::default());
+                        dialog.draw(frame, chat, "", Usage::default());
                     })
                     .unwrap();
 

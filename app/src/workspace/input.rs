@@ -22,6 +22,7 @@ use super::{
         NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
         SETTINGS_KEY,
     },
+    notebook_sources::SourceLink,
     paper_side,
     queue::FilterControl,
     reader::ToolbarInput,
@@ -849,6 +850,10 @@ impl Workspace {
             reader.pages.get_mut().cancel_drag();
         }
 
+        if let Some(dialog) = &mut self.paper_information {
+            dialog.cancel_drag();
+        }
+
         if let Some(help) = &mut self.shortcuts {
             help.cancel_drag();
         }
@@ -1446,6 +1451,33 @@ impl Workspace {
             }
             PassageAction::Copy => self.graphics.get_mut().copy_selection(),
             PassageAction::AddToNotes(passage) => self.add_passage_to_notes(&passage),
+            PassageAction::QuoteWithSource {
+                first,
+                last,
+                passage,
+            } => {
+                let Some((paper, document, position)) = self.active_document() else {
+                    return;
+                };
+                if !self.graphics.borrow().can_quote_from(document, position)
+                    || last > document.page_count()
+                {
+                    return;
+                }
+
+                let Some(quote) = SourceLink::quote(paper, first, last, &passage) else {
+                    return;
+                };
+
+                let id = paper.id.clone();
+                self.select_paper_side(paper_side::PaperSideMode::Notes);
+                if self
+                    .notes
+                    .append_quote(&id, &quote, self.editor_input_mode())
+                {
+                    self.graphics.get_mut().clear_selection();
+                }
+            }
             PassageAction::Ask { source, passage } => {
                 if self.can_quote_passage() {
                     self.graphics.get_mut().clear_selection();
@@ -1660,6 +1692,14 @@ impl Workspace {
             return true;
         }
 
+        if can_copy
+            && matches!(key.code, KeyCode::Char('T') | KeyCode::Menu)
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+        {
+            let chat_available = self.can_quote_passage();
+            return self.graphics.get_mut().open_selection_menu(chat_available);
+        }
+
         if key.code == KeyCode::Char('t') && key.modifiers.is_empty() && can_copy {
             graphics.request_note();
             self.finish_requested_note();
@@ -1847,7 +1887,9 @@ impl Workspace {
         let Some(dialog) = &mut self.paper_information else {
             return;
         };
+        dialog.auto_copy = self.editor_settings.auto_copy;
         if super::cite::requested(&event, dialog.cite.get()) {
+            dialog.cancel_drag();
             let paper = dialog.paper.clone();
             self.open_citation(&paper);
         } else if dialog.handle(event, self.graphics.get_mut()) {

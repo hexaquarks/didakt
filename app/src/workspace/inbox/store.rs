@@ -42,10 +42,8 @@ impl InboxStore {
 
         // The Favorites writer can finish after the last inbox poll on quit. Reconcile
         // its snapshot with the cached inbox, and validate it again under lock on commit.
-        if let Ok(membership) = read_membership(&self.workspace) {
-            sync(&mut state, &membership);
-        }
-
+        let membership = read_membership(&self.workspace)?;
+        sync(&mut state, &membership);
         Ok(state)
     }
 

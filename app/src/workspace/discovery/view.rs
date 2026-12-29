@@ -961,7 +961,7 @@ fn draw_results(
         has_findings_room,
         top_toolbar,
         fallback_position,
-    } = draw_results_header(frame, column, discovery, focused, hits);
+    } = draw_results_header(frame, column, discovery, hits);
 
     let field_height = search_height(column.area).min(body.height);
     // Keep both the failure heading and its reason visible above Retry.
@@ -1274,14 +1274,12 @@ fn draw_results_header(
     frame: &mut Frame,
     column: ResultsColumn,
     discovery: &Discovery,
-    focused: bool,
     hits: &mut HitAreas,
 ) -> ResultsHeader {
     let area = column.area;
 
     let sort_enabled = discovery.can_sort();
-    let sort_key_available = sort_enabled && focused && discovery.focused_subject().is_none();
-    let controls = FeedControls::new(discovery, sort_key_available, area.width);
+    let controls = FeedControls::new(discovery, sort_enabled, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
         && area.height > MIN_ROWS_WITH_FEED_CONTROLS
@@ -1592,7 +1590,7 @@ struct FeedControls {
 }
 
 impl FeedControls {
-    fn new(discovery: &Discovery, sort_key_available: bool, width: u16) -> Self {
+    fn new(discovery: &Discovery, sort_enabled: bool, width: u16) -> Self {
         const SORT_KEY: &str = "s";
 
         // Size all three slots even when Trending is hidden so the other controls stay put.
@@ -1636,13 +1634,12 @@ impl FeedControls {
         let share = available / labels.len();
         let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
             let limit = available.saturating_sub(reserved);
-            let selectable = key != SORT_KEY || discovery.can_sort();
+            let selectable = key != SORT_KEY || sort_enabled;
             let mut line = spacing.control(key, label, active, selectable, limit);
             available = available.saturating_sub(line.width());
 
-            // Preserve label positions and click targets while an edit consumes shortcuts.
-            let hide_key = discovery.input.is_some() || (key == SORT_KEY && !sort_key_available);
-            if hide_key && !matches!(spacing, ControlSpacing::LabelsOnly) {
+            // Keep the passive sort label aligned when the sort menu is unavailable.
+            if !selectable && !matches!(spacing, ControlSpacing::LabelsOnly) {
                 let keycap = &mut line.spans[0];
                 *keycap = Span::raw(" ".repeat(keycap.width()));
             }
@@ -1750,10 +1747,11 @@ impl ControlSpacing {
 }
 
 fn scope_label(discovery: &Discovery) -> Cow<'static, str> {
-    discovery.subject.map_or_else(
-        || Cow::Borrowed("All subjects"),
-        |index| discovery.tree.subject_label(index),
-    )
+    discovery
+        .subject
+        .map_or(Cow::Borrowed("All subjects"), |index| {
+            discovery.tree.subject_label(index)
+        })
 }
 
 fn popular_attribution(width: u16) -> Span<'static> {

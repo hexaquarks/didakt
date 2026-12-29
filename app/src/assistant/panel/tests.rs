@@ -913,7 +913,7 @@ fn empty_chat_status_leaves_the_neighboring_row_untouched() {
             frame.render_widget("Neighbor", frame.area());
 
             let empty = Rect::new(0, 1, 30, 0);
-            draw_chat_status(frame, empty, "Auto", None, Usage::default());
+            draw_chat_status(frame, empty, "Auto", Usage::default());
         })
         .unwrap();
 
@@ -935,7 +935,7 @@ fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
 
         terminal
             .draw(|frame| {
-                draw_chat_status(frame, area, "Auto", None, Usage::default());
+                draw_chat_status(frame, area, "Auto", Usage::default());
             })
             .unwrap();
 
@@ -945,37 +945,21 @@ fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
 
 #[test]
 fn compact_status_keeps_model_versions_and_shortens_only_when_needed() {
-    use ExplanationLevel::{Advanced, Beginner, Expert, Intermediate, Novice};
     use ratatui::{Terminal, backend::TestBackend};
 
-    for (width, model, level, expected) in [
-        (
-            28,
-            "Claude Sonnet 5.5",
-            Advanced,
-            "  Claude Sonnet 5.5 Advanced",
-        ),
-        (22, "GPT-6.3 Astra", Advanced, "GPT-6.3 Astra Advanced"),
-        (22, "GPT-6.3 Astra", Intermediate, "  GPT-6.3 Astra   Int."),
-        (22, "Claude Sonnet 5.5", Beginner, "Claude Sonnet 5.5 Beg."),
-        (22, "Claude Sonnet 5.5", Novice, "Claude Sonnet 5.5 Nov."),
-        (
-            22,
-            "Claude Sonnet 5.5",
-            Intermediate,
-            "Claude Sonnet 5.5 Int.",
-        ),
-        (22, "Claude Sonnet 5.5", Advanced, "Claude Sonnet 5.5 Adv."),
-        (22, "Claude Sonnet 5.5", Expert, "Claude Sonnet 5.5 Exp."),
-        (22, "Claude Fable 5.2", Advanced, " Claude Fable 5.2 Adv."),
-        (22, "Claude Opus 5.5", Advanced, "  Claude Opus 5.5 Adv."),
-        (22, "Claude Haiku 5.5", Advanced, " Claude Haiku 5.5 Adv."),
-        (15, "Claude Sonnet 5.5", Advanced, "Sonnet 5.5 Adv."),
+    for (width, model, expected) in [
+        (22, "GPT-6.3 Astra", "  GPT-6.3 Astra"),
+        (19, "Claude Sonnet 5.5", "  Claude Sonnet 5.5"),
+        (17, "Claude Sonnet 5.5", "Claude Sonnet 5.5"),
+        (15, "Claude Sonnet 5.5", "  Sonnet 5.5"),
+        (12, "Claude Fable 5.2", "  Fable 5.2"),
+        (10, "Claude Opus 5.5", "  Opus 5.5"),
+        (10, "Claude Haiku 5.5", " Haiku 5.5"),
     ] {
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
             .draw(|frame| {
-                draw_chat_status(frame, frame.area(), model, Some(level), Usage::default());
+                draw_chat_status(frame, frame.area(), model, Usage::default());
             })
             .unwrap();
 
@@ -1096,35 +1080,40 @@ fn a_new_turn_after_a_long_paste_opens_beyond_terminal_coordinate_limits() {
 }
 
 #[test]
-fn usage_yields_to_the_existing_model_and_level_before_either_is_shortened() {
+fn status_keeps_complete_usage_when_it_fits_beside_the_model() {
     use ratatui::{Terminal, backend::TestBackend};
 
     let mut usage = Usage::default();
     usage.tokens = Some(12400);
+    let mut weekly = usage;
+    weekly.update_limits(
+        &serde_json::json!({
+            "limitId": "codex",
+            "primary": {"windowDurationMins": 10080, "usedPercent": 6}
+        }),
+        std::time::SystemTime::now(),
+    );
 
-    for width in [58, 32, 22] {
+    for (width, usage, expected) in [
+        (46, weekly, "weekly 94% left"),
+        (41, weekly, "weekly 94% left"),
+        (32, usage, "12.4K"),
+        (22, usage, "12.4K"),
+        (21, usage, ""),
+    ] {
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
             .draw(|frame| {
-                draw_chat_status(
-                    frame,
-                    frame.area(),
-                    "GPT-6.3 Astra",
-                    Some(ExplanationLevel::Intermediate),
-                    usage,
-                );
+                draw_chat_status(frame, frame.area(), "GPT-6.3 Astra", usage);
             })
             .unwrap();
 
         let row = terminal.backend().to_string();
         assert!(row.contains("GPT-6.3 Astra"), "{row}");
-        match width {
-            58 => assert!(row.contains("Intermediate  12.4K \""), "{row}"),
-            32 => assert!(
-                row.contains("Intermediate") && !row.contains("12.4K"),
-                "{row}"
-            ),
-            _ => assert!(row.contains("Int.") && !row.contains("12.4K"), "{row}"),
+        if expected.is_empty() {
+            assert!(!row.contains("12."), "{row}");
+        } else {
+            assert!(row.contains(expected), "{row}");
         }
     }
 }

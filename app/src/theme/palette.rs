@@ -1,4 +1,3 @@
-// Appearance choices and palette values from Texo's Settings.
 use super::palettes;
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
@@ -7,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeName {
     #[default]
-    Texo,
+    Texo, // The Didakt choice retains the stored "texo" key.
     CatppuccinMocha,
     CatppuccinLatte,
     Terminal,
@@ -29,7 +28,7 @@ pub enum ThemeName {
 }
 
 impl ThemeName {
-    // Keep Texo first, followed by the order in the Herdr 0.9.5 appearance picker.
+    // Keep Didakt first, followed by the order in the Herdr 0.9.5 appearance picker.
     pub const ALL: [Self; 19] = [
         Self::Texo,
         Self::CatppuccinMocha,
@@ -78,7 +77,7 @@ impl ThemeName {
 
     pub fn palette(self) -> &'static Theme {
         match self {
-            Self::Texo => &TEXO,
+            Self::Texo => &DIDAKT,
             Self::CatppuccinMocha => &MOCHA,
             Self::CatppuccinLatte => &LATTE,
             Self::Terminal => &palettes::TERMINAL,
@@ -130,31 +129,31 @@ pub struct Theme {
     pub syntax_argument: Color,
 }
 
-pub const TEXO: Theme = Theme {
+pub(super) static DIDAKT: Theme = Theme {
     background: Color::Rgb(0, 0, 0),
     elevated: Color::Rgb(24, 24, 37),
-    selection: Color::Rgb(30, 30, 46),
-    divider: Color::Rgb(49, 50, 68),
-    foreground: Color::Rgb(205, 214, 244),
-    subdued: Color::Rgb(127, 132, 156),
-    primary: Color::Rgb(137, 180, 250),
+    selection: Color::Rgb(43, 44, 52),
+    divider: Color::Rgb(60, 62, 73),
+    foreground: Color::Rgb(228, 229, 237),
+    subdued: Color::Rgb(145, 151, 171),
+    primary: Color::Rgb(104, 226, 251),
     secondary: Color::Rgb(203, 166, 247),
     tertiary: Color::Rgb(148, 226, 213),
-    success: Color::Rgb(166, 227, 161),
+    success: Color::Rgb(161, 222, 112),
     error: Color::Rgb(243, 139, 168),
-    warning: Color::Rgb(249, 226, 175),
-    label_blue: Color::Rgb(137, 180, 250),
+    warning: Color::Rgb(249, 188, 96),
+    label_blue: Color::Rgb(104, 226, 251),
     label_teal: Color::Rgb(148, 226, 213),
     label_lavender: Color::Rgb(203, 166, 247),
     button: Color::Rgb(32, 32, 32),
     keycap: Color::Rgb(40, 42, 48),
-    hover: Color::Rgb(54, 61, 83),
-    hover_keycap: Color::Rgb(51, 54, 64),
-    hover_primary: Color::Rgb(154, 192, 252),
+    hover: Color::Rgb(26, 28, 36),
+    hover_keycap: Color::Rgb(53, 57, 66),
+    hover_primary: Color::Rgb(172, 222, 255),
     hover_secondary: Color::Rgb(215, 183, 251),
-    hover_success: Color::Rgb(180, 235, 175),
-    hover_error: Color::Rgb(248, 157, 181),
-    syntax_command: Color::Rgb(137, 180, 250),
+    hover_success: Color::Rgb(183, 235, 139),
+    hover_error: Color::Rgb(255, 165, 190),
+    syntax_command: Color::Rgb(104, 226, 251),
     syntax_argument: Color::Rgb(203, 166, 247),
 };
 

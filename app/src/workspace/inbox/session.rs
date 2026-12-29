@@ -22,7 +22,7 @@ use crate::{
 
 use super::{
     EventId, Follow, InboxState, RefreshStatus,
-    arrivals::{CHECKS_PER_VISIT, Check, Checks},
+    arrivals::{Check, Checks, PENDING_CHECKS},
     store::InboxStore,
     view::{BROWSE_CURRENT, InboxView, Status},
 };
@@ -31,6 +31,7 @@ const STALE_AFTER: Duration = Duration::minutes(15);
 
 #[derive(Default)]
 pub(in crate::workspace) struct Inbox {
+    badge: super::badge::Badge,
     pub state: InboxState,
     pub view: InboxView,
     pub(super) arrivals: Checks,
@@ -175,24 +176,21 @@ enum Reply {
 }
 
 impl Follow {
-    fn needs_publication_check(
-        &self,
-        subject: &str,
-        at: OffsetDateTime,
-        include_without_pdf: bool,
-    ) -> bool {
-        self.failed_at.is_none()
-            && (self.include_without_pdf != include_without_pdf
-                || self.checkpoint.is_some_and(|last| last.date() < at.date()))
-            && matches!(
-                crate::taxonomy::subscription_route(subject),
-                Some(
-                    crate::discovery::Route::OpenAlex(_)
-                        | crate::discovery::Route::Doaj(_)
-                        | crate::discovery::Route::EuropePmc(_)
-                        | crate::discovery::Route::Repository(..)
-                )
-            )
+    pub(super) fn covers_day(&self, day: time::Date, include_without_pdf: bool) -> bool {
+        self.include_without_pdf == include_without_pdf
+            && self.checkpoint.is_some_and(|at| at.date() == day)
+    }
+
+    // Untouched follows go first, then failed attempts, then successful checks.
+    fn check_order(&self) -> (bool, Option<OffsetDateTime>) {
+        let successful = self.checkpoint.is_some() && self.failed_at.is_none();
+        (successful, self.failed_at.or(self.checkpoint))
+    }
+
+    fn needs_check(&self, at: OffsetDateTime, include_without_pdf: bool) -> bool {
+        let latest = self.checkpoint.max(self.failed_at);
+        latest.is_none_or(|last| last.date() != at.date() || at - last >= STALE_AFTER)
+            || self.include_without_pdf != include_without_pdf && self.failed_at.is_none()
     }
 }
 
@@ -357,11 +355,13 @@ impl Inbox {
             }
         }
 
+        self.advance_badge();
         true
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut changed = self.view.roll_day(&self.state);
+        let now = OffsetDateTime::now_utc();
+        let mut changed = self.roll_day(now);
         while let Some(reply) = self
             .worker
             .as_ref()
@@ -371,7 +371,41 @@ impl Inbox {
             changed = true;
         }
 
-        changed
+        let badge_changed = self.advance_badge();
+        changed || badge_changed
+    }
+
+    pub(in crate::workspace) fn count(&self) -> super::badge::Count {
+        self.badge.displayed
+    }
+
+    fn advance_badge(&mut self) -> bool {
+        let loading = self.awaiting_initial_state && self.storage_error.is_none();
+        let checking = loading || !self.refresh_pending.is_empty() || self.checking();
+        self.badge.advance(checking, std::time::Instant::now())
+    }
+
+    fn roll_day(&mut self, now: OffsetDateTime) -> bool {
+        if !self.view.roll_day(&self.state, now.date()) {
+            return false;
+        }
+
+        if !self.awaiting_initial_state {
+            // Drop yesterday's network work. Already submitted writes finish
+            // before the worker reads the new day's snapshot.
+            self.canceled
+                .extend(std::mem::take(&mut self.running).into_values());
+            self.outgoing.clear();
+            self.arrivals.pending.clear();
+            self.arrivals.cancel |= self.arrivals.active.take().is_some();
+            self.arrivals.saving = None;
+            self.view.checking.clear();
+            self.view.deferred.clear();
+            self.batch.clear();
+            self.badge.observe(&self.state, now.date(), true);
+            self.refresh(false);
+        }
+        true
     }
 
     fn apply_reply(&mut self, reply: Reply) {
@@ -402,13 +436,25 @@ impl Inbox {
 
                         self.replace_state(state);
                         self.imported.extend(imported);
-                        self.queue_refresh(at, scope);
+                        let now = OffsetDateTime::now_utc();
+                        if at.date() == now.date() {
+                            self.queue_refresh(at, scope);
+                        } else {
+                            self.queue_refresh(now, Refresh::Automatic);
+                        }
                     }
                     Err(error) => self.report_storage(error),
                 }
             }
             Reply::Progress { check, data } => {
                 self.apply_arrival_reply(check, data);
+            }
+            // A competing write may first become visible on our final save.
+            // Reconcile stale jobs while their original requests are still tracked.
+            Reply::Arrivals(Ok((state, RefreshStatus::Stale))) => {
+                self.replace_state(state);
+                self.arrivals.saving = None;
+                self.arrivals.committing = false;
             }
             Reply::Arrivals(data) => {
                 if let Some(check) = self.arrivals.saving.take() {
@@ -423,7 +469,7 @@ impl Inbox {
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
             Reply::Applied { request, data } => match data {
                 Ok((state, status)) => {
-                    if status != RefreshStatus::InProgress {
+                    if !matches!(status, RefreshStatus::InProgress | RefreshStatus::Stale) {
                         self.complete_request(&request, status);
                     }
                     self.replace_state(state);
@@ -433,6 +479,10 @@ impl Inbox {
                 }
             },
         }
+
+        // Any storage reply can supersede running checks, including a read
+        // edit that picks up another workspace's newer checkpoints.
+        self.fill_pending();
     }
 
     fn apply_arrival_reply(&mut self, check: Check, data: io::Result<(InboxState, RefreshStatus)>) {
@@ -468,7 +518,13 @@ impl Inbox {
         self.replace_state(state);
 
         // Opening the feed during startup already requested a fresh snapshot.
-        if self.refresh_pending.is_empty() && !self.state.follows.is_empty() {
+        if !self.refresh_pending.is_empty() {
+            return;
+        }
+
+        if !self.state.pending_import.is_empty() {
+            self.refresh(false);
+        } else if !self.state.follows.is_empty() {
             self.queue_refresh(OffsetDateTime::now_utc(), Refresh::Automatic);
         }
     }
@@ -560,15 +616,6 @@ impl Inbox {
 
     // Changing visibility preserves follow identities. Only storage replies can replace them.
     fn reconcile(&mut self, state: InboxState, previous: Option<BTreeMap<String, Follow>>) {
-        self.running.retain(|_, request| {
-            let current = state.is_current(request);
-            if !current {
-                self.canceled.push_back(request.clone());
-            }
-            current
-        });
-        self.outgoing.retain(|request| state.is_current(request));
-
         // A replacement follow starts fresh even if it uses the same subject code.
         let same_follow = |subject: &str| {
             state.follows.get(subject).is_some_and(|current| {
@@ -578,6 +625,33 @@ impl Inbox {
                 })
             })
         };
+
+        // A different workspace can advance the same follow with a narrower PDF filter.
+        // Cancel obsolete requests, but keep their place in today's discovery queue.
+        let now = OffsetDateTime::now_utc();
+        let checkpoint_changed = |key: &str| {
+            same_follow(key)
+                && previous
+                    .as_ref()
+                    .is_some_and(|old| old[key].checkpoint != state.follows[key].checkpoint)
+        };
+        let covered =
+            |key: &str| state.follows[key].covers_day(now.date(), state.include_without_pdf);
+        let mut retry = Vec::new();
+        self.running.retain(|_, request| {
+            let current = state.is_current(request)
+                && request.include_without_pdf == state.include_without_pdf;
+            if !current {
+                let key = request.subject();
+                if checkpoint_changed(key) && !covered(key) {
+                    retry.push(key.to_owned());
+                }
+                self.canceled.push_back(request.clone());
+            }
+            current
+        });
+        self.outgoing
+            .retain(|request| self.running.contains_key(request.subject()));
 
         self.imported.retain(|subject| same_follow(subject));
         self.batch.retain(|subject, _| same_follow(subject));
@@ -617,13 +691,32 @@ impl Inbox {
             self.explicit_provider,
         );
 
+        self.view
+            .deferred
+            .retain(|key| same_follow(key) && !(checkpoint_changed(key) && covered(key)));
+        for job in self.arrivals.running() {
+            if checkpoint_changed(&job.subject) && !covered(&job.subject) {
+                self.view.deferred.insert(job.subject.clone());
+            }
+        }
         self.arrivals.retain_current(&state);
         self.view.checking = self
             .arrivals
             .running()
             .map(|job| job.subject.clone())
             .collect();
+        let changed_scope = previous.as_ref().is_none_or(|old| {
+            old.len() != state.follows.len() || state.follows.keys().any(|key| !same_follow(key))
+        });
+        if !self.awaiting_initial_state {
+            self.badge
+                .observe(&state, OffsetDateTime::now_utc().date(), changed_scope);
+        }
+
         self.state = state;
+        for key in retry {
+            self.queue_subject(&key, now);
+        }
         self.view.update(&self.state);
     }
 
@@ -636,12 +729,11 @@ impl Inbox {
             // A check can finish while the worker reloads settings for this refresh.
             .filter(|(subject, _)| self.batch.get(*subject).is_none_or(|last| *last < at))
             .filter(|(subject, follow)| {
+                let retry_on_launch =
+                    follow.failed_at.is_some() && !self.batch.contains_key(*subject);
                 scope != Refresh::Automatic
-                    || follow.needs_publication_check(subject, at, self.state.include_without_pdf)
-                    || follow
-                        .checkpoint
-                        .max(follow.failed_at)
-                        .is_none_or(|last| at - last >= STALE_AFTER)
+                    || retry_on_launch
+                    || follow.needs_check(at, self.state.include_without_pdf)
             })
             .map(|(subject, _)| subject.clone())
             .collect();
@@ -663,10 +755,7 @@ impl Inbox {
         }
 
         // Prefer unattempted subjects, even if every request in the last visit failed.
-        arrivals.sort_by_key(|check| {
-            let follow = &self.state.follows[&check.subject];
-            follow.checkpoint.max(follow.failed_at)
-        });
+        arrivals.sort_by_key(|check| self.state.follows[&check.subject].check_order());
 
         // An explicit selection can include subjects deferred by the automatic visit.
         // Keep unrelated paging actions available when returning to All subjects.
@@ -679,7 +768,7 @@ impl Inbox {
             } else {
                 self.view.deferred.clear();
             }
-            CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
+            PENDING_CHECKS.saturating_sub(self.arrivals.running().count())
         };
 
         for check in arrivals {
@@ -693,7 +782,40 @@ impl Inbox {
         self.view.update(&self.state);
     }
 
+    fn fill_pending(&mut self) {
+        let available = PENDING_CHECKS.saturating_sub(self.arrivals.running().count());
+        if available == 0 || self.view.deferred.is_empty() {
+            return;
+        }
+
+        let mut waiting: Vec<_> = self
+            .view
+            .deferred
+            .iter()
+            .filter(|key| !self.view.quota_blocks(key))
+            .filter_map(|key| {
+                let follow = self.state.follows.get(key)?;
+                Some((follow.check_order(), key.clone()))
+            })
+            .collect();
+        waiting.sort_unstable();
+
+        let now = OffsetDateTime::now_utc();
+        for (_, subject) in waiting.into_iter().take(available) {
+            self.view.deferred.remove(&subject);
+            if let Some(check) = Check::new(&self.state, &subject, now, false) {
+                self.queue_arrival(check);
+            }
+        }
+        self.view.update(&self.state);
+    }
+
     fn queue_arrival(&mut self, check: Check) {
+        if self.view.quota_blocks(&check.subject) {
+            self.view.deferred.insert(check.subject);
+            return;
+        }
+
         if self
             .arrivals
             .running()
@@ -878,6 +1000,8 @@ impl Inbox {
         }
 
         if pause_changed || self.arrivals.pending.len() != pending {
+            self.fill_pending();
+            self.advance_badge();
             self.view.update(&self.state);
             return true;
         }
@@ -918,6 +1042,7 @@ impl Inbox {
             && self.storage_error.is_none()
             && self.state.follows.is_empty()
             && self.state.paused.is_empty()
+            && self.state.pending_import.is_empty()
     }
 
     pub fn status(&self) -> Status {
@@ -997,8 +1122,8 @@ impl Inbox {
                     ("Check failed", reason)
                 }
                 RefreshStatus::Offline(reason) => {
-                    offline.get_or_insert_with(|| {
-                        if self.view.latest_day.is_some() {
+                    offline.get_or_insert({
+                        if self.view.has_papers {
                             "Offline. Cached papers"
                         } else {
                             "Offline"
@@ -1239,28 +1364,28 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
             Reply::Refreshed { at, data }
         }
         Work::Edit(edit) => {
-            let data = match &edit {
-                Edit::Follow(_) => store.update_with_following(|state, membership| {
-                    sync_follows(state, membership, None);
-                }),
-                Edit::AcknowledgeArrivals(through, visit) => store.update(|state| {
-                    if visit.include_without_pdf {
-                        state.acknowledge_arrivals(*through, visit.sources);
-                    } else {
-                        state.acknowledge_readable(*through, visit.sources);
+            let data = store.update_with_following(|state, membership| {
+                // A read or filter edit can race another workspace's unfollow.
+                sync_follows(state, membership, None);
+                match &edit {
+                    Edit::Follow(_) => {}
+                    Edit::AcknowledgeArrivals(through, visit) => {
+                        if visit.include_without_pdf {
+                            state.acknowledge_arrivals(*through, visit.sources);
+                        } else {
+                            state.acknowledge_readable(*through, visit.sources);
+                        }
                     }
-                }),
-                Edit::Filter(subjects) => store.update(|state| {
-                    state.subject_filter.clone_from(subjects);
-                }),
-                Edit::Remember(key) => store.update(|state| state.remember(key)),
-                Edit::Toggle(id) => store.update(|state| {
-                    if let Some(event) = state.event(id) {
-                        let read = !event.is_read();
-                        state.set_read(id, read);
+                    Edit::Filter(subjects) => state.subject_filter.clone_from(subjects),
+                    Edit::Remember(key) => state.remember(key),
+                    Edit::Toggle(id) => {
+                        if let Some(event) = state.event(id) {
+                            let read = !event.is_read();
+                            state.set_read(id, read);
+                        }
                     }
-                }),
-            };
+                }
+            });
             Reply::Edited { edit, data }
         }
         Work::Arrivals(check, result, observed_at) => {
@@ -1314,6 +1439,7 @@ fn sync_follows(
         keys.retain(|key| membership.contains_key(key));
     }
 
+    state.pending_import.clear();
     let mut imported = BTreeSet::new();
     for (code, stamp) in membership {
         if let Some(stamp) = stamp {
@@ -1337,11 +1463,13 @@ fn sync_follows(
                     },
                 );
             }
-        } else if let Some(at) = track_legacy_at
-            && !state.follows.contains_key(code)
-        {
-            state.follow(code, at);
-            imported.insert(code.clone());
+        } else if !state.follows.contains_key(code) {
+            if let Some(at) = track_legacy_at {
+                state.follow(code, at);
+                imported.insert(code.clone());
+            } else {
+                state.pending_import.insert(code.clone());
+            }
         }
     }
     imported
@@ -1359,6 +1487,174 @@ mod tests {
         state.follow("hep-ex", OffsetDateTime::now_utc());
         state.subject_filter = Some(BTreeSet::from(["cs.AI".into()]));
         state
+    }
+
+    #[test]
+    fn competing_checkpoints_refill_the_queue_and_ignore_the_canceled_reply() {
+        let mut inbox = Inbox::default();
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        for key in ["field:11", "field:12", "field:13", "field:14"] {
+            state.follow(key, now - Duration::DAY);
+        }
+
+        inbox.start_with_state(state);
+        let old = inbox.arrivals.take(&inbox.state).unwrap();
+        let saved = serde_json::to_vec(&inbox.state).unwrap();
+        let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+        for key in ["field:11", "field:12", "field:13"] {
+            other.follows.get_mut(key).unwrap().checkpoint = Some(now);
+        }
+
+        inbox.apply_reply(Reply::Edited {
+            edit: Edit::Filter(None),
+            data: Ok((other, ())),
+        });
+        assert!(inbox.arrivals.cancel);
+        assert!(inbox.view.deferred.is_empty());
+        assert_eq!(inbox.arrivals.running().count(), 1);
+        let next = inbox.arrivals.take(&inbox.state).unwrap();
+        assert!(inbox.arrivals.finish(old.generation, false).is_none());
+        assert_eq!(
+            inbox
+                .arrivals
+                .finish(next.generation, false)
+                .unwrap()
+                .subject,
+            "field:14"
+        );
+    }
+
+    #[test]
+    fn competing_checks_only_replace_work_for_the_same_day_and_pdf_filter() {
+        let now = OffsetDateTime::now_utc();
+        for (checkpoint, inclusive, covered) in [
+            (now, false, false),
+            (now - Duration::DAY, true, false),
+            (now, true, true),
+        ] {
+            let mut state = InboxState::default();
+            for key in ["cs.AI", "field:11", "field:12", "field:13", "field:14"] {
+                state.follow(key, now - Duration::DAY);
+            }
+
+            let mut inbox = Inbox::default();
+            inbox.filter_pdfs(true);
+            inbox.start_with_state(state);
+            let old = inbox.arrivals.take(&inbox.state).unwrap();
+            assert!(inbox.view.deferred.contains("field:14"));
+
+            let saved = serde_json::to_vec(&inbox.state).unwrap();
+            let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+            for key in ["cs.AI", "field:11", "field:14"] {
+                let follow = other.follows.get_mut(key).unwrap();
+                follow.checkpoint = Some(checkpoint);
+                follow.include_without_pdf = inclusive;
+            }
+
+            inbox.apply_reply(Reply::Edited {
+                edit: Edit::Filter(None),
+                data: Ok((other, ())),
+            });
+            assert!(inbox.arrivals.finish(old.generation, false).is_none());
+            assert_eq!(inbox.running.contains_key("cs.AI"), !covered);
+
+            let mut subjects = Vec::new();
+            while let Some(request) = inbox.arrivals.take(&inbox.state) {
+                assert!(request.include_without_pdf);
+                let job = inbox.arrivals.finish(request.generation, false).unwrap();
+                subjects.push(job.subject);
+                inbox.fill_pending();
+            }
+            subjects.sort();
+            if covered {
+                assert_eq!(subjects, ["field:12", "field:13"]);
+            } else {
+                assert_eq!(subjects, ["field:11", "field:12", "field:13", "field:14"]);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_final_saves_retry_only_missing_coverage_for_the_same_follow() {
+        let now = OffsetDateTime::now_utc();
+        for subject in ["cs.AI", "field:11"] {
+            for change in ["different mode", "matching mode", "removed", "replaced"] {
+                let mut state = InboxState::default();
+                state.follow(subject, now - Duration::DAY);
+                let mut inbox = Inbox::default();
+                inbox.filter_pdfs(true);
+                inbox.start_with_state(state);
+
+                let saved = serde_json::to_vec(&inbox.state).unwrap();
+                let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+                if matches!(change, "removed" | "replaced") {
+                    other.unfollow(subject);
+                    if change == "replaced" {
+                        other.follow(subject, now);
+                    }
+                } else {
+                    let follow = other.follows.get_mut(subject).unwrap();
+                    follow.checkpoint = Some(now);
+                    follow.include_without_pdf = change == "matching mode";
+                }
+
+                let data = Ok((other, RefreshStatus::Stale));
+                let retry = change == "different mode";
+                if subject == "cs.AI" {
+                    let request = inbox.take_request().unwrap();
+                    inbox.apply_reply(Reply::Applied { request, data });
+                    assert_eq!(inbox.take_request().is_some(), retry);
+                    assert!(inbox.take_request().is_none());
+                } else {
+                    let request = inbox.arrivals.take(&inbox.state).unwrap();
+                    inbox.arrivals.saving = inbox.arrivals.finish(request.generation, false);
+                    inbox.arrivals.committing = true;
+                    inbox.apply_reply(Reply::Arrivals(data));
+                    assert!(!inbox.arrivals.committing);
+                    assert!(inbox.arrivals.saving.is_none());
+                    assert_eq!(inbox.arrivals.pending.len(), usize::from(retry));
+                }
+                assert!(inbox.view.deferred.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn midnight_expires_recent_coverage_and_cancels_yesterdays_replies() {
+        use super::super::badge::Count;
+
+        let today = OffsetDateTime::now_utc().date();
+        let midnight = today.next_day().unwrap().midnight().assume_utc();
+        let before = midnight - Duration::minutes(1);
+        let mut state = InboxState::default();
+        for subject in ["cs.AI", "field:17"] {
+            state.follow(subject, before - Duration::DAY);
+            state.follows.get_mut(subject).unwrap().checkpoint = Some(before);
+        }
+
+        let mut inbox = Inbox::default();
+        inbox.replace_state(state);
+        assert_eq!(inbox.count(), Count::Known(0));
+
+        inbox.queue_refresh(before + Duration::SECOND, Refresh::All(Sources::ALL));
+        let native = inbox.take_request().unwrap();
+        let external = inbox.arrivals.take(&inbox.state).unwrap();
+
+        assert!(inbox.roll_day(midnight));
+        assert_eq!(inbox.count(), Count::Loading);
+        assert!(inbox.arrivals.cancel);
+        assert!(inbox.arrivals.finish(external.generation, false).is_none());
+        assert!(!inbox.finish(CoverageCompletion {
+            request: native,
+            result: CoverageResult::Complete(Vec::new()),
+        }));
+
+        inbox.queue_refresh(midnight, Refresh::Automatic);
+        assert_eq!(inbox.take_request().unwrap().through, midnight);
+        let next = inbox.arrivals.take(&inbox.state).unwrap();
+        assert_eq!(next.through, midnight.date());
+        assert!(!inbox.roll_day(midnight));
     }
 
     #[test]
@@ -1486,7 +1782,7 @@ mod tests {
         }
 
         inbox.queue_refresh(now, Refresh::Automatic);
-        assert_eq!(inbox.arrivals.running().count(), CHECKS_PER_VISIT);
+        assert_eq!(inbox.arrivals.running().count(), PENDING_CHECKS);
         assert_eq!(inbox.view.deferred.len(), 2);
 
         let selected = BTreeSet::from([
@@ -1559,7 +1855,7 @@ mod tests {
         let mut inbox = Inbox::default();
         inbox.awaiting_initial_state = true;
         inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
-        assert_eq!(inbox.view.latest_day, None);
+        assert!(!inbox.view.has_papers);
         assert!(inbox.status().retry);
 
         inbox.filter_providers(Sources::ARXIV, Sources::ARXIV);

@@ -159,7 +159,7 @@ impl Reader {
         let drawer_open = self.pages.borrow().drawer.open;
         let label = if area.width >= 46 { "Sections" } else { "" };
         // Show the drawer state independently of keyboard focus.
-        let icon = if drawer_open { "▾" } else { "≡" };
+        let icon = if drawer_open { "▸" } else { "≡" };
         let mut sections = Item::button(KeyCode::Char('t'), icon, label, true);
         if area.width < 20 {
             let padding = if area.width == 1 { "" } else { " " };

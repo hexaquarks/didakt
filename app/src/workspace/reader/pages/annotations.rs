@@ -146,6 +146,12 @@ impl Annotations {
         Some(mark.id.clone())
     }
 
+    pub(super) fn hover_rows(&self) -> impl Iterator<Item = Rect> {
+        self.hits
+            .chunk_by(|left, right| left.1 == right.1)
+            .map(|lines| lines[0].0.union(lines[lines.len() - 1].0))
+    }
+
     pub(super) fn draw(
         &mut self,
         frame: &mut Frame,
@@ -268,7 +274,7 @@ fn annotation_line(ink: Ink, text: &str) -> Line<'_> {
         " ".into(),
         " ".bg(Color::Rgb(r, g, b)),
         " ".into(),
-        text.into(),
+        text.fg(theme::TEXT),
     ])
 }
 
@@ -373,6 +379,15 @@ mod tests {
                 assert_eq!(list.excerpts[0].lines, ["alpha bravo gamma delta"]);
                 1
             };
+
+            let hover_rows: Vec<_> = list.hover_rows().collect();
+            assert_eq!(
+                hover_rows,
+                [
+                    Rect::new(0, 0, width, second),
+                    Rect::new(0, second, width, 1)
+                ]
+            );
 
             let first_id = list.marks[0].id.clone();
             for y in 0..second {

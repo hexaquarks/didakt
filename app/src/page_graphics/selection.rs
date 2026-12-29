@@ -21,16 +21,25 @@ use crate::{
     pdf::{Destination, PdfDocument},
 };
 
-const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes";
-pub(super) const PASSAGE_ACTIONS: &str = "Ask AI chat\nHighlight\nCopy\nAdd to notes";
+const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes\nQuote with source";
+pub(super) const PASSAGE_ACTIONS: &str =
+    "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PassageAction {
-    Ask { source: String, passage: String },
+    Ask {
+        source: String,
+        passage: String,
+    },
     Highlight,
     RemoveHighlight,
     Copy,
     AddToNotes(String),
+    QuoteWithSource {
+        first: usize,
+        last: usize,
+        passage: String,
+    },
 }
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
@@ -122,7 +131,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
-    doi_feedback: Option<(&'static str, Instant)>,
+    paper_feedback: Option<(&'static str, Instant)>,
     citation_result: Option<bool>,
     copy: Option<CopyJob>,
     queued_copies: VecDeque<ClipboardWrite>,
@@ -136,7 +145,7 @@ pub(super) struct Selection {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopySource {
-    Doi,
+    Paper,
     Citation,
     Chat,
     Pdf,
@@ -398,8 +407,8 @@ impl Selection {
             }
         }
 
-        if self.doi_feedback.is_some_and(|(_, until)| now >= until) {
-            self.doi_feedback = None;
+        if self.paper_feedback.is_some_and(|(_, until)| now >= until) {
+            self.paper_feedback = None;
             changed = true;
         }
 
@@ -506,9 +515,9 @@ impl Selection {
 
         let confirmation = copied.then(|| Instant::now() + COPY_FEEDBACK_DURATION);
         match source {
-            CopySource::Doi => {
+            CopySource::Paper => {
                 let message = if copied { "Copied" } else { "Copy failed" };
-                self.doi_feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
+                self.paper_feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
             }
             CopySource::Citation => self.citation_result = Some(copied),
             CopySource::Chat => self.chat_copied_until = confirmation,
@@ -592,34 +601,60 @@ impl PageGraphics {
                 .passage_at(target.page, target.cell)
                 .is_some();
 
-        // Freeze the rows even if an assistant reply arrives while the menu is open.
-        let mut label = match (selected, saved, chat_available) {
-            (false, false, _) => return false,
-            (false, true, _) => "Remove highlight",
-            (true, false, true) => PASSAGE_ACTIONS,
-            (true, false, false) => ACTIONS_WITHOUT_CHAT,
-            (true, true, true) => "Ask AI chat\nHighlight\nCopy\nAdd to notes\nRemove highlight",
-            (true, true, false) => "Highlight\nCopy\nAdd to notes\nRemove highlight",
-        };
-
-        let mut picker = self.picker_bounds(area, point, label, Some(0));
-
-        // Keep the existing selection menu when the extra row would hide it.
-        if picker.is_empty() && selected && saved {
-            label = if chat_available {
-                PASSAGE_ACTIONS
-            } else {
-                ACTIONS_WITHOUT_CHAT
-            };
-            picker = self.picker_bounds(area, point, label, Some(0));
-        }
-
-        if picker.is_empty() {
+        if !selected && !saved {
             return false;
         }
 
+        self.show_passage_menu(point, selected, saved.then_some(target), chat_available)
+    }
+
+    pub(crate) fn open_selection_menu(&mut self, chat_available: bool) -> bool {
+        if self.selected_passage().is_none() || self.highlight_pending() {
+            return false;
+        }
+
+        let area = self.painted_area;
+        let center = Position::new(area.x + area.width / 2, area.y + area.height / 2);
+        self.show_passage_menu(center, true, None, chat_available)
+    }
+
+    fn show_passage_menu(
+        &mut self,
+        point: Position,
+        selected: bool,
+        removal: Option<Point>,
+        chat_available: bool,
+    ) -> bool {
+        // Freeze the menu at opening time. In a short pane preserve the original
+        // actions before giving up the ability to remove an overlapping highlight.
+        const COMPACT: &str = "Ask AI chat\nHighlight\nCopy\nAdd to notes";
+        const COMPACT_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes";
+        let choices: &[&str] = match (selected, removal.is_some(), chat_available) {
+            (false, _, _) => &["Remove highlight"],
+            (true, false, true) => &[PASSAGE_ACTIONS, COMPACT],
+            (true, false, false) => &[ACTIONS_WITHOUT_CHAT, COMPACT_WITHOUT_CHAT],
+            (true, true, true) => &[
+                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source\nRemove highlight",
+                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nRemove highlight",
+                COMPACT,
+            ],
+            (true, true, false) => &[
+                "Highlight\nCopy\nAdd to notes\nQuote with source\nRemove highlight",
+                "Highlight\nCopy\nAdd to notes\nRemove highlight",
+                COMPACT_WITHOUT_CHAT,
+            ],
+        };
+
+        let area = self.painted_area;
+        let Some((label, picker)) = choices.iter().copied().find_map(|label| {
+            let picker = self.picker_bounds(area, point, label, Some(0));
+            (!picker.is_empty()).then_some((label, picker))
+        }) else {
+            return false;
+        };
+
         self.selection.picker_label = label;
-        self.selection.removal = saved.then_some(target);
+        self.selection.removal = removal;
         self.selection.picker = picker;
         self.selection.active_row = Some(0);
         true
@@ -643,6 +678,13 @@ impl PageGraphics {
 
         self.selection.pending_note = false;
         self.selected_passage()
+    }
+
+    pub(crate) fn can_quote_from(&self, document: &PdfDocument, position: ReadingPosition) -> bool {
+        // Keyboard selection can move the reader ahead of the painted page.
+        // Manual navigation stops following it and dismisses the picker.
+        self.path.as_deref() == Some(document.path())
+            && (self.selection.follow_keyboard || self.presented_request(position))
     }
 
     pub(crate) fn selected_passage(&self) -> Option<String> {
@@ -691,6 +733,13 @@ impl PageGraphics {
             "Highlight" => return Some(PassageAction::Highlight),
             "Copy" => return Some(PassageAction::Copy),
             "Add to notes" => return Some(PassageAction::AddToNotes(passage)),
+            "Quote with source" => {
+                return Some(PassageAction::QuoteWithSource {
+                    first: a.page.min(b.page),
+                    last: a.page.max(b.page),
+                    passage,
+                });
+            }
             "Ask AI chat" => {}
             _ => return None,
         }
@@ -945,13 +994,13 @@ impl PageGraphics {
         };
     }
 
-    pub(crate) fn copy_doi_link(&mut self, link: String) {
-        self.selection.doi_feedback = None;
-        self.selection.queue_copy(CopySource::Doi, link);
+    pub(crate) fn copy_paper_text(&mut self, text: String) {
+        self.selection.paper_feedback = None;
+        self.selection.queue_copy(CopySource::Paper, text);
     }
 
-    pub(crate) fn doi_feedback(&self) -> Option<&'static str> {
-        self.selection.doi_feedback.map(|(message, _)| message)
+    pub(crate) fn paper_feedback(&self) -> Option<&'static str> {
+        self.selection.paper_feedback.map(|(message, _)| message)
     }
 
     pub(crate) fn copy_citation(&mut self, text: String) {
@@ -1457,7 +1506,7 @@ mod tests {
         assert_eq!(reader.selection.queued_copies.len(), 1);
 
         reader.copy_chat_text("first".into());
-        reader.copy_doi_link("https://doi.org/10.1234/Study".into());
+        reader.copy_paper_text("https://doi.org/10.1234/Study".into());
         reader.copy_citation("citation".into());
         reader.copy_chat_text("second".into());
         reader.selection.pages.insert(2, page("β"));
@@ -1632,7 +1681,7 @@ mod tests {
     }
 
     fn picker_reader(page_count: usize) -> PageGraphics {
-        // Four actions, two frame rows and space for the selected line.
+        // Five actions and two frame rows.
         reader_with_height(page_count, ReadingPosition::default(), 7)
     }
 
@@ -1641,12 +1690,20 @@ mod tests {
         displayed: ReadingPosition,
         rows: u16,
     ) -> PageGraphics {
+        reader_with_size(page_count, displayed, 20, rows)
+    }
+
+    fn reader_with_size(
+        page_count: usize,
+        displayed: ReadingPosition,
+        columns: u16,
+        rows: u16,
+    ) -> PageGraphics {
         use super::super::layout::{DocumentLayout, Zoom};
         use crate::pdf::PageDimensions;
-        use ratatui::layout::Rect;
         use ratatui_image::FontSize;
 
-        let area = Rect::new(0, 0, 20, rows);
+        let area = Rect::new(0, 0, columns, rows);
         let page = PageDimensions {
             height_over_width: 1.0,
         };
@@ -2116,6 +2173,25 @@ mod tests {
             key.selection = graphics.selection.span(1);
             key.annotations = graphics.annotations.revision(1);
 
+            assert!(graphics.open_picker(point, false));
+            graphics.move_picker(false);
+            assert_eq!(
+                graphics.focused_passage_action(),
+                Some(PassageAction::RemoveHighlight)
+            );
+            if height >= 5 {
+                graphics.move_picker(false);
+                assert_eq!(
+                    graphics.focused_passage_action(),
+                    Some(PassageAction::QuoteWithSource {
+                        first: 1,
+                        last: 1,
+                        passage: "A".into(),
+                    })
+                );
+            }
+            graphics.dismiss_picker();
+
             assert!(graphics.open_picker(point, true));
             let actions = graphics
                 .selection
@@ -2242,7 +2318,8 @@ mod tests {
 
     #[test]
     fn multiline_highlight_picker_opens_at_the_clicked_cell() {
-        let mut graphics = picker_reader(1);
+        // Leave room for the full menu at either click before testing edge clamping.
+        let mut graphics = reader_with_size(1, ReadingPosition::default(), 25, 8);
         let text = Page::parse(
             r#"<page width="100" height="100">
                 <block>
@@ -2265,7 +2342,7 @@ mod tests {
             graphics.dismiss_picker();
         }
 
-        let edge = Position::new(19, 4);
+        let edge = Position::new(24, 5);
         assert!(graphics.open_picker(edge, true));
         let picker = graphics.selection.picker;
         assert_eq!(picker.right(), graphics.painted_area.right());
@@ -2325,6 +2402,21 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_menu_keeps_the_selection_when_no_actions_fit() {
+        let mut graphics = picker_reader(1);
+        assert!(!graphics.open_selection_menu(false));
+
+        let cursor = Cursor { page: 1, index: 0 };
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.selection.range = Some((cursor, cursor));
+        graphics.painted_area = Rect::ZERO;
+
+        assert!(!graphics.open_selection_menu(false));
+        assert!(!graphics.picker_open());
+        assert_eq!(graphics.selected_passage().as_deref(), Some("A"));
+    }
+
+    #[test]
     fn pdf_quote_requires_a_completed_visible_selection() {
         for rows in [4, 5, 7] {
             check_passage_actions(rows);
@@ -2345,7 +2437,7 @@ mod tests {
         graphics.displayed.as_mut().unwrap().slices[0].key.selection = span;
         assert!(graphics.open_picker(point, true));
         let picker = graphics.selection.picker;
-        let hit = action_picker::menu_rows(picker, PASSAGE_ACTIONS).as_position();
+        let hit = action_picker::menu_rows(picker, graphics.selection.picker_label).as_position();
         assert!(graphics.passage_action_at(picker.as_position()).is_none());
         assert!(graphics.passage_action_at(Position::ORIGIN).is_none());
         assert_eq!(
@@ -2359,6 +2451,17 @@ mod tests {
         let highlight = Position::new(hit.x, hit.y + 1);
         assert_passage_actions(&graphics, highlight);
 
+        if rows >= 5 {
+            assert_eq!(
+                graphics.passage_action_at(Position::new(hit.x, hit.y + 4)),
+                Some(PassageAction::QuoteWithSource {
+                    first: 1,
+                    last: 2,
+                    passage: "A\nB".into(),
+                })
+            );
+        }
+
         let last = Position::new(hit.x, hit.y + 3);
         assert!(graphics.hover_picker(Some(last)));
         assert_eq!(graphics.selection.active_row, Some(3));
@@ -2366,7 +2469,8 @@ mod tests {
         graphics.dismiss_picker();
         assert!(graphics.open_picker(point, false));
         assert_eq!(graphics.selection.active_row, Some(0));
-        let rows = action_picker::menu_rows(graphics.selection.picker, ACTIONS_WITHOUT_CHAT);
+        let rows =
+            action_picker::menu_rows(graphics.selection.picker, graphics.selection.picker_label);
         let hit = rows.as_position();
         assert_passage_actions(&graphics, hit);
 

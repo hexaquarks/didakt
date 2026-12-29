@@ -19,13 +19,14 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::task::JoinSet;
 
+use crate::loading;
 use crate::paper::PaperId;
 use crate::pdf::{PdfDocument, TextState};
 use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
-use super::commands::{Command, Suggestions};
+use super::commands::{Command, SlashCommand, Suggestions};
 use super::panel::{Transcript, partial_reply_has_body};
 use super::prompt::{
     Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt, page_has_text,
@@ -38,7 +39,7 @@ use super::usage::Usage;
 
 const MAX_CACHED_FINDINGS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 const MAX_IDLE_COMMAND_BYTES: usize = 32;
-const THINKING_FRAME_INTERVAL: Duration = Duration::from_millis(150);
+const LEVEL_FEEDBACK_DURATION: Duration = Duration::from_secs(3);
 
 /// Updates produced by a paper's request. Only a finalized turn belongs in saved conversation history.
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +114,12 @@ impl<'a> ChatPaper<'a> {
     }
 }
 
+pub(crate) enum ChatKey {
+    Ignored,
+    Handled,
+    ChooseLevel,
+}
+
 #[derive(Default)]
 pub struct Assistant {
     pub(crate) default_level: ExplanationLevel,
@@ -120,6 +127,7 @@ pub struct Assistant {
     login_usage: JoinSet<Option<Usage>>,
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
+    pub(crate) crow: super::panel::crow::Crow,
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
     pub(super) citations: RefCell<super::citations::Citations>,
     conversations: HashMap<PaperId, Conversation>,
@@ -153,11 +161,29 @@ impl Assistant {
         self.transport = Some(Arc::new(transport));
     }
 
-    pub(super) fn status_level(&self) -> Option<ExplanationLevel> {
-        let chat = self.conversation()?;
-        chat.selected_level.or_else(|| {
-            (self.default_level != ExplanationLevel::default()).then_some(self.default_level)
-        })
+    pub(crate) fn level_override(&self) -> Option<ExplanationLevel> {
+        self.conversation()?.selected_level
+    }
+
+    pub(crate) fn select_level(&mut self, level: Option<ExplanationLevel>) {
+        self.edit(|chat| chat.set_level(level));
+    }
+
+    pub(crate) fn set_default_level(&mut self, level: ExplanationLevel) {
+        if self.default_level == level {
+            return;
+        }
+
+        self.default_level = level;
+        if self.is_pending() {
+            return;
+        }
+
+        if let Some(chat) = self.conversation_mut()
+            && chat.selected_level.is_none()
+        {
+            chat.level_changed = Some(Instant::now());
+        }
     }
 
     pub fn model_label(&self) -> &str {
@@ -185,6 +211,7 @@ impl Assistant {
 
         if let Some(chat) = self.conversation_mut() {
             chat.transcript.get_mut().leave_tab();
+            chat.level_changed = None;
             if matches!(chat.notice, Some(Notice::TextReady)) {
                 chat.notice = None;
             }
@@ -203,20 +230,33 @@ impl Assistant {
 
     /// Returns true when the assistant owns the key, including ordinary characters in its composer.
     pub fn handle_key(&mut self, key: KeyEvent, paper: Option<PaperEvidence<'_>>) -> bool {
-        self.handle_chat_key(key, paper.map(ChatPaper::Ready))
+        !matches!(
+            self.handle_chat_key(key, paper.map(ChatPaper::Ready)),
+            ChatKey::Ignored
+        )
     }
 
-    pub(crate) fn handle_chat_key(&mut self, key: KeyEvent, paper: Option<ChatPaper<'_>>) -> bool {
+    pub(crate) fn handle_chat_key(
+        &mut self,
+        key: KeyEvent,
+        paper: Option<ChatPaper<'_>>,
+    ) -> ChatKey {
         if key.kind == KeyEventKind::Release {
-            return false;
+            return ChatKey::Ignored;
         }
         self.select_paper(paper.map(ChatPaper::id));
-        if !self.is_pending() && self.handle_command(key) {
-            return true;
+        if !self.is_pending()
+            && let Some(action) = self.handle_command(key)
+        {
+            return action;
         }
 
         let Some(paper) = paper else {
-            return self.edit_idle_command(key);
+            return if self.edit_idle_command(key) {
+                ChatKey::Handled
+            } else {
+                ChatKey::Ignored
+            };
         };
 
         match (key.code, key.modifiers) {
@@ -285,10 +325,10 @@ impl Assistant {
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 self.edit_draft(|conversation| conversation.push_character(character));
             }
-            _ => return false,
+            _ => return ChatKey::Ignored,
         }
 
-        true
+        ChatKey::Handled
     }
 
     pub(crate) fn append_pdf_quote(&mut self, source: &str, passage: &str) {
@@ -349,8 +389,7 @@ impl Assistant {
 
     pub(crate) fn draw_provider_dialog(&self, frame: &mut Frame, chat: Rect) {
         if let Some(dialog) = &self.provider_dialog {
-            let level = self.status_level();
-            dialog.draw(frame, chat, self.model_label(), level, self.usage);
+            dialog.draw(frame, chat, self.model_label(), self.usage);
         }
     }
 
@@ -430,19 +469,19 @@ impl Assistant {
             })
     }
 
-    fn handle_command(&mut self, key: KeyEvent) -> bool {
+    fn handle_command(&mut self, key: KeyEvent) -> Option<ChatKey> {
         let code = match (key.code, key.modifiers) {
             (KeyCode::Char('n'), KeyModifiers::CONTROL) => KeyCode::Down,
             (KeyCode::Char('p'), KeyModifiers::CONTROL) => KeyCode::Up,
             (code, KeyModifiers::NONE) => code,
-            _ => return false,
+            _ => return None,
         };
 
         if self
             .conversation()
             .is_some_and(|chat| !chat.pastes.is_empty())
         {
-            return false;
+            return None;
         }
 
         let draft = self.command_draft();
@@ -463,19 +502,27 @@ impl Assistant {
             KeyCode::Enter if is_command && key.kind == KeyEventKind::Press => {
                 let command = self.suggestions.selected(draft);
                 self.set_command_draft("");
-                let dialog = self.open_provider_dialog(command);
-                self.provider_dialog = Some(dialog);
+                if command == Some(SlashCommand::Level) && self.conversation().is_some() {
+                    return Some(ChatKey::ChooseLevel);
+                }
+
+                self.provider_dialog = Some(match command {
+                    Some(SlashCommand::Level) => {
+                        ProviderDialog::message("Open a paper to choose an explanation level.")
+                    }
+                    Some(SlashCommand::Provider(command)) => self.open_provider_dialog(command),
+                    None => ProviderDialog::message(
+                        "Unknown command. Use /login, /logout, /model or /level.",
+                    ),
+                });
             }
-            _ => return false,
+            _ => return None,
         }
 
-        true
+        Some(ChatKey::Handled)
     }
 
-    fn open_provider_dialog(&mut self, command: Option<Command>) -> ProviderDialog {
-        let Some(command) = command else {
-            return ProviderDialog::message("Unknown command. Use /login, /logout, or /model.");
-        };
+    fn open_provider_dialog(&mut self, command: Command) -> ProviderDialog {
         if let Err(error) = self.ensure_runtime() {
             return ProviderDialog::message(error.to_string());
         }
@@ -568,7 +615,13 @@ impl Assistant {
         }
 
         let expired = self.usage.expire(SystemTime::now());
-        profile_changed || usage_changed || reply_changed || expired
+        let feedback_expired = self.conversation_mut().is_some_and(|chat| {
+            chat.level_changed
+                .take_if(|changed| changed.elapsed() >= LEVEL_FEEDBACK_DURATION)
+                .is_some()
+        });
+
+        profile_changed || usage_changed || reply_changed || expired || feedback_expired
     }
 
     fn poll_provider_dialog(&mut self) -> bool {
@@ -880,6 +933,7 @@ impl Assistant {
         let Some(conversation) = self.conversation_mut() else {
             return;
         };
+        conversation.level_changed = None;
 
         let draft = (kind == RequestKind::Question).then(|| conversation.expanded_question());
         if draft.as_ref().is_some_and(|text| text.trim().is_empty()) {
@@ -1100,6 +1154,7 @@ impl Assistant {
 #[derive(Default)]
 pub(super) struct Conversation {
     pub selected_level: Option<ExplanationLevel>,
+    pub level_changed: Option<Instant>,
     pub draft: String,
     pastes: Vec<draft::Paste>,
     pub draft_width: Cell<u16>,
@@ -1115,7 +1170,12 @@ pub(super) struct Conversation {
 impl Conversation {
     fn cycle_level(&mut self, next: bool, default_level: ExplanationLevel) {
         let current = self.selected_level.unwrap_or(default_level);
-        self.selected_level = Some(current.step(next));
+        self.set_level(Some(current.step(next)));
+    }
+
+    fn set_level(&mut self, level: Option<ExplanationLevel>) {
+        self.selected_level = level;
+        self.level_changed = Some(Instant::now());
     }
 }
 
@@ -1205,7 +1265,7 @@ impl AnswerJob {
 
     pub(super) fn thinking_step(&self) -> Option<u128> {
         self.thinking
-            .then(|| self.elapsed.as_millis() / THINKING_FRAME_INTERVAL.as_millis())
+            .then(|| self.elapsed.as_millis() / loading::FRAME_INTERVAL.as_millis())
     }
 
     pub(super) fn elapsed_seconds(&self) -> u64 {

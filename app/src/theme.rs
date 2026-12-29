@@ -4,7 +4,7 @@ mod palette;
 mod palettes;
 
 pub(crate) use hover::{HOVER_BUTTON, Hover};
-use palette::TEXO;
+use palette::DIDAKT;
 pub use palette::{Theme, ThemeName};
 
 use ratatui::{
@@ -20,37 +20,37 @@ pub(crate) const BACKDROP_CHANNEL_DIVISOR: u8 = 2;
 
 // Controls use the default palette as their style vocabulary. Resolve it once at
 // the frame boundary so cached lines and the hover pass share the same roles.
-pub const CANVAS: Color = TEXO.background;
+pub const CANVAS: Color = DIDAKT.background;
 pub const BACKGROUND: Color = CANVAS;
 pub const EDITOR: Color = BACKGROUND;
 pub const PREVIEW: Color = CANVAS;
 pub const SIDEBAR: Color = BACKGROUND;
-pub const ELEVATED: Color = TEXO.elevated;
+pub const ELEVATED: Color = DIDAKT.elevated;
 pub const DIALOG_BACKGROUND: Color = ELEVATED;
-pub const HOVER_ROW: Color = TEXO.hover;
-pub const SELECTION: Color = TEXO.selection;
-pub const DIVIDER: Color = TEXO.divider;
-pub const TEXT: Color = TEXO.foreground;
-pub const MUTED: Color = TEXO.subdued;
-pub const METADATA: Color = MUTED;
-pub const CHAT_STRONG: Color = TEXO.error;
-pub const REFERENCE_TEXT: Color = TEXO.primary;
-pub const FOCUS: Color = TEXO.primary;
+pub const HOVER_ROW: Color = DIDAKT.hover;
+pub const SELECTION: Color = DIDAKT.selection;
+pub const DIVIDER: Color = DIDAKT.divider;
+pub const TEXT: Color = DIDAKT.foreground;
+pub const MUTED: Color = DIDAKT.subdued;
+pub const METADATA: Color = Color::Rgb(162, 168, 189);
+pub const CHAT_STRONG: Color = Color::Rgb(255, 116, 148);
+pub const REFERENCE_TEXT: Color = Color::Rgb(154, 183, 226);
+pub const FOCUS: Color = DIDAKT.primary;
 pub const ACCENT: Color = FOCUS;
 const FOCUS_TINT: Color = Color::Indexed(1);
-pub const PRIMARY_ACTION: Color = TEXO.success;
+pub const PRIMARY_ACTION: Color = DIDAKT.success;
 pub const ON_PRIMARY_ACTION: Color = CANVAS;
-pub const ATTENTION: Color = TEXO.warning;
+pub const ATTENTION: Color = DIDAKT.warning;
 pub const SYNTAX_COMMAND: Color = Color::Indexed(2);
 pub const SYNTAX_ARGUMENT: Color = Color::Indexed(3);
-pub const BUTTON: Color = TEXO.button;
-pub const KEYCAP: Color = TEXO.keycap;
-pub const LAVENDER: Color = TEXO.secondary;
-pub const GREEN: Color = TEXO.success;
-pub const READING_FILL: Color = TEXO.tertiary;
-pub const READING_TRACK: Color = TEXO.divider;
-pub const TEAL: Color = TEXO.tertiary;
-pub const ERROR: Color = TEXO.error;
+pub const BUTTON: Color = DIDAKT.button;
+pub const KEYCAP: Color = DIDAKT.keycap;
+pub const LAVENDER: Color = DIDAKT.secondary;
+pub const GREEN: Color = Color::Rgb(166, 227, 161);
+pub const READING_FILL: Color = Color::Rgb(145, 219, 186);
+pub const READING_TRACK: Color = Color::Rgb(78, 81, 93);
+pub const TEAL: Color = DIDAKT.tertiary;
+pub const ERROR: Color = DIDAKT.error;
 pub(crate) const SCROLLBAR: Color = Color::Indexed(4);
 pub(crate) const MENU: Color = Color::Indexed(5);
 pub(crate) const PICKER_SELECTION: Color = Color::Indexed(13);

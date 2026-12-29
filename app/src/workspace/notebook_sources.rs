@@ -59,13 +59,68 @@ impl SourceLink {
 
     pub(super) fn citation(&self, paper: &crate::paper::Paper) -> String {
         let label = crate::citation::short_label(paper);
+        let mut escaped = Self::escape_label(&label);
+        if let Some(page) = self.page {
+            escaped.push_str(&format!(", p. {page}"));
+        }
+        format!("[{escaped}]({})", self.destination())
+    }
+
+    pub(super) fn quote(
+        paper: &crate::paper::Paper,
+        first: usize,
+        last: usize,
+        passage: &str,
+    ) -> Option<String> {
+        let source = Self::new(paper.id.clone(), Some(NonZeroUsize::new(first)?))?;
+        let author = crate::citation::short_label(paper);
+        let pages = if first == last {
+            format!("PDF p. {first}")
+        } else {
+            format!("PDF pp. {first}–{last}")
+        };
+        let label = Self::escape_label(&format!("{author}, {}, {pages}", paper.id));
+        let mut quote = String::new();
+        for line in passage.lines() {
+            quote.push_str("> ");
+            Self::push_literal_line(&mut quote, line);
+            quote.push('\n');
+        }
+
+        quote.push_str(&format!("\n[{label}]({})", source.destination()));
+        Some(quote)
+    }
+
+    fn push_literal_line(quote: &mut String, line: &str) {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        for (index, character) in line.char_indices() {
+            // Keep Markdown lists, headings and formatting literal without escaping
+            // punctuation in ordinary prose. Escaped brackets would start TeX in Notes.
+            let block_marker = index == 0 && matches!(character, '#' | '-' | '+' | '=');
+            let list_marker = digits > 0 && index == digits && matches!(character, '.' | ')');
+            let formatting = matches!(
+                character,
+                '\\' | '`' | '*' | '_' | '~' | '<' | '>' | '|' | '$'
+            );
+            if block_marker || list_marker || formatting {
+                quote.push('\\');
+            }
+
+            match character {
+                '[' => quote.push_str("&lbrack;"),
+                ']' => quote.push_str("&rbrack;"),
+                '&' => quote.push_str("&amp;"),
+                ' ' if index == 0 => quote.push_str("&#32;"),
+                '\t' if index == 0 => quote.push_str("&Tab;"),
+                _ => quote.push(character),
+            }
+        }
+    }
+
+    fn escape_label(label: &str) -> String {
+        let text = label.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut escaped = String::new();
-        for character in label
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-        {
+        for character in text.chars() {
             if matches!(
                 character,
                 '\\' | '[' | ']' | '`' | '*' | '_' | '~' | '<' | '>' | '|'
@@ -75,10 +130,7 @@ impl SourceLink {
             escaped.push(character);
         }
 
-        if let Some(page) = self.page {
-            escaped.push_str(&format!(", p. {page}"));
-        }
-        format!("[{escaped}]({})", self.destination())
+        escaped
     }
 
     fn destination(&self) -> String {

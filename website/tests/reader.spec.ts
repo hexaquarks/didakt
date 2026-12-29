@@ -139,6 +139,12 @@ test('chat sources and page notes follow the paper through navigation', async ({
     await expect(notes).toHaveValue(/^# Looking below the perch/);
     await expect(notes).not.toHaveValue(/Hidden connection/);
 
+    await selectTool(page, 'AI Chat');
+    const crow = page.getByRole('log').locator('.crow');
+    await expect(crow).toBeVisible();
+    await button(page, 'Summarize this paper.').click();
+    await expect(crow).toHaveCount(0);
+    await selectTool(page, 'Notes');
     await notes.fill('A different study');
     await prefix(page, '[');
     await selectTool(page, 'Notes');

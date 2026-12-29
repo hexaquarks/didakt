@@ -332,6 +332,29 @@ impl Tree {
         self.key(KeyCode::Enter)
     }
 
+    fn hover_rows(&self) -> impl Iterator<Item = (Rect, usize)> {
+        self.hits
+            .chunk_by(|left, right| left.1 == right.1)
+            .map(|lines| {
+                let (first, index, _) = lines[0];
+                let last = lines[lines.len() - 1].0;
+                (first.union(last), index)
+            })
+    }
+
+    pub(super) fn paint_hover(&self, frame: &mut Frame, hover: &theme::Hover, clip: Rect) {
+        let current = self.visible_current();
+        for (row, index) in self.hover_rows() {
+            let row = row.intersection(clip);
+            if current == Some(index) {
+                // The current title uses the accent color, even when it also has keyboard focus.
+                hover.paint(frame, row);
+            } else {
+                hover.paint_row(frame, row);
+            }
+        }
+    }
+
     fn indent(&self, index: usize, available: usize) -> usize {
         let mut space = 0;
         let mut parent = self.entries[index].parent;
@@ -785,7 +808,15 @@ mod tests {
             screen.contains("northern") && screen.contains("southern"),
             "{screen}"
         );
-        assert_eq!(tree.click(Position::new(5, 2)).unwrap().page, 4);
+
+        let hover_rows: Vec<_> = tree.hover_rows().map(|(area, _)| area).collect();
+        assert_eq!(hover_rows.len(), 3);
+        let northern = hover_rows[1];
+        assert!(northern.height > 1);
+        assert_eq!(northern.bottom(), hover_rows[2].top());
+
+        let last_line = Position::new(5, northern.bottom() - 1);
+        assert_eq!(tree.click(last_line).unwrap().page, 4);
         assert_eq!(tree.selected, 1);
     }
 

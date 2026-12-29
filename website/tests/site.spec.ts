@@ -108,7 +108,10 @@ test('installation methods switch on the homepage and link to the guide', async 
     await button(install, 'Copy command').click();
     await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
 
+    // WebKit can cancel the opening PDF request when leaving either homepage visit.
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await page.reload();
+
     await button(install, 'Cargo').click();
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
@@ -122,6 +125,8 @@ test('installation methods switch on the homepage and link to the guide', async 
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
+
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await install.getByRole('link', { name: 'Installation guide' }).click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
@@ -157,13 +162,15 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('/level');
+    await expect(page.getByText('Choose explanation level')).toBeVisible();
     await filter.fill('zotero');
     await expect(page.locator('.binding kbd')).toHaveText('i');
     await filter.fill('this is not a real binding');
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(133);
+    await expect(page.locator('.binding')).toHaveCount(134);
 });
 
 test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {
@@ -579,4 +586,25 @@ test('the homepage highlights search and the guide lists all ten providers', asy
     ]);
     await expect(page.locator('#library')).toContainText('Zotero RDF');
     await expect(page.locator('#help')).toContainText('Open in PDF viewer');
+});
+
+test('paper details show the abstract and copy the reference link', async ({ page }) => {
+    await start(page);
+    await page.locator('.paper-title button').first().press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Abstract' })).toBeVisible();
+    const source = dialog.getByRole('link', { name: 'Europe PMC PMC3966847' });
+    await expect(source).toHaveAttribute('href', 'https://europepmc.org/article/PMC/PMC3966847');
+    await expect(source).toHaveAttribute('target', '_blank');
+    await expect(dialog).toContainText('2014-03-26');
+    await expect(dialog.locator('.summary')).toHaveCSS('user-select', 'text');
+    await expect.poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+    await page.keyboard.press('d');
+    await expect(page.locator('html')).toHaveAttribute(
+        'data-copied',
+        'https://doi.org/10.1371/journal.pone.0092895'
+    );
+    await page.keyboard.press('y');
+    await expect(dialog).toHaveAccessibleName('Cite paper');
 });

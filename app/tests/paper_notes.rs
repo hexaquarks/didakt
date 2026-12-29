@@ -3585,14 +3585,8 @@ fn all_notes_shows_paper_label_and_date_without_an_edition() {
         assert_eq!(excerpt, "Compare estimates");
         assert_eq!(buffer[(x, title_y)].fg, theme::TEXT);
         assert_eq!(buffer[(x, title_y + 2)].fg, theme::LAVENDER);
-        // The subdued date and excerpt need stronger ink on the selection fill.
-        let secondary = if buffer[(x, title_y)].bg == theme::SELECTION {
-            theme::TEXT
-        } else {
-            theme::MUTED
-        };
-        assert_eq!(buffer[(date_x, date_y)].fg, secondary);
-        assert_eq!(buffer[(x, title_y + 1)].fg, secondary);
+        assert_eq!(buffer[(date_x, date_y)].fg, theme::METADATA);
+        assert_eq!(buffer[(x, title_y + 1)].fg, theme::MUTED);
         assert_eq!(buffer[locate("Project notebook")].fg, theme::TEAL);
     }
 }
