@@ -2385,6 +2385,10 @@ fn expanded_abstract_page_keys_scroll_wrapped_text_without_changing_papers() {
     const SECTION_COUNT: usize = 160;
     for (width, height) in [(130, 35), (55, 15)] {
         let mut workspace = Workspace::default();
+
+        // Settle the idle What's new badge before comparing full frames.
+        workspace.poll();
+
         let request = browse_galaxies(&mut workspace);
         let opening = "An earlier study of galaxy populations.";
         let ending = "Conclusions.";
