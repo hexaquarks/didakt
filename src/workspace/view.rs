@@ -297,6 +297,13 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
     }
 
     workspace.dashboard.begin_frame(workspace.overlay_open());
+    let inbox = workspace.inbox.count();
+    let loading = if inbox == super::inbox::badge::Count::Loading && !layout.tree.is_empty() {
+        workspace.pdf_loading.sidebar_glyph(layout.tree)
+    } else {
+        None
+    };
+
     workspace.sidebar.draw(
         frame,
         layout.content_pane(layout.tree),
@@ -304,7 +311,8 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         super::sidebar::Presentation {
             counts: super::sidebar::Counts {
                 saved: workspace.dashboard.saved_count(),
-                latest_inbox_day: workspace.inbox.view.latest_day,
+                inbox,
+                loading,
                 up_next: workspace.dashboard.queue.up_next_count(),
             },
             active: workspace.destination,

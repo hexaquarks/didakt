@@ -1,4 +1,5 @@
 mod arrivals;
+pub(super) mod badge;
 mod feed;
 pub(super) mod picker;
 mod preview;
@@ -475,6 +476,7 @@ impl InboxState {
         // A metadata-only result in the inclusive view must still allow
         // a first readable sample if the user later switches to PDFs.
         follow.history_checked |= sampled || !request.include_without_pdf;
+        follow.include_without_pdf = request.include_without_pdf;
         follow.checkpoint = Some(request.through);
         RefreshStatus::Complete
     }

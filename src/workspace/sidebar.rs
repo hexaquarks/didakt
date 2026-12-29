@@ -142,7 +142,8 @@ struct ProjectEntry {
 pub(super) struct Counts {
     pub saved: usize,
     pub up_next: usize,
-    pub latest_inbox_day: Option<(time::Date, usize)>,
+    pub inbox: super::inbox::badge::Count,
+    pub loading: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -747,9 +748,7 @@ impl Entry {
                     None,
                     secondary,
                 );
-                if let Some((date, count)) = counts.latest_inbox_day {
-                    lines[1] = inbox_count_line(width, date, count);
-                }
+                lines[1] = inbox_count_line(width, counts);
                 lines
             }
             Self::Leaf(Destination::ManageProjects) => {
@@ -878,32 +877,31 @@ pub(super) fn paper_count(count: usize) -> String {
     format!("{count} {unit}")
 }
 
-fn inbox_count_line(width: usize, date: time::Date, count: usize) -> Line<'static> {
-    const MAX_EXACT_TODAY_COUNT: usize = 100;
+fn inbox_count_line(width: usize, counts: &Counts) -> Line<'static> {
+    use super::inbox::badge::{Count, MAX_EXACT};
 
-    let today = time::OffsetDateTime::now_utc().date();
-    let number = if date == today && count > MAX_EXACT_TODAY_COUNT {
-        format!("{MAX_EXACT_TODAY_COUNT}+")
+    let indicator =
+        |glyph: &str| Line::styled(format!("{:ROOT_TITLE_COLUMN$}{glyph}", ""), theme::muted());
+    let count = match counts.inbox {
+        Count::Loading => return indicator(counts.loading.unwrap_or_default()),
+        Count::Unavailable => return indicator("–"),
+        Count::Known(count) => count,
+    };
+
+    let number = if count > MAX_EXACT {
+        format!("{MAX_EXACT}+")
     } else {
         count.to_string()
     };
-
-    let when = if date == today {
-        "today".to_owned()
-    } else if date.year() == today.year() {
-        let month = date.month().to_string();
-        format!("{} {}", &month[..3], date.day())
-    } else {
-        date.to_string()
-    };
-
-    // Keep the first cell clear for the selection rail.
-    let full = format!("{number} cached {when}");
+    let unit = if count == 1 { "paper" } else { "papers" };
+    let full = format!("{number} new {unit}");
     let label = if full.len() < width {
         full
     } else {
-        format!("{number} cached")
+        format!("{number} new")
     };
+
+    // Keep the first cell clear for the selection rail.
     let indent = width
         .saturating_sub(label.len())
         .clamp(1, ROOT_TITLE_COLUMN);

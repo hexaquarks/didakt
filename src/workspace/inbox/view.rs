@@ -172,7 +172,7 @@ pub(in crate::workspace) enum Command {
 pub(in crate::workspace) struct InboxView {
     rows: Vec<feed::Row>,
     today: Date,
-    pub(in crate::workspace) latest_day: Option<(Date, usize)>,
+    pub(super) has_papers: bool,
     pub(super) checking: BTreeSet<String>,
     pub(super) paused_sources: crate::discovery::Sources,
     pub(super) deferred: BTreeSet<String>,
@@ -211,7 +211,7 @@ impl Default for InboxView {
         Self {
             rows: Vec::new(),
             today: OffsetDateTime::now_utc().date(),
-            latest_day: None,
+            has_papers: false,
             checking: BTreeSet::new(),
             paused_sources: crate::discovery::Sources::UNAVAILABLE,
             deferred: BTreeSet::new(),
@@ -375,8 +375,7 @@ impl InboxView {
         status
     }
 
-    pub(super) fn roll_day(&mut self, state: &InboxState) -> bool {
-        let today = OffsetDateTime::now_utc().date();
+    pub(super) fn roll_day(&mut self, state: &InboxState, today: Date) -> bool {
         if self.today == today {
             return false;
         }
@@ -392,8 +391,8 @@ impl InboxView {
     }
 
     pub(in crate::workspace) fn update(&mut self, state: &InboxState) {
-        // Keep the sidebar current even before the first visit, without building rows on startup.
-        self.latest_day = feed::latest_day(state, self.subjects.as_ref(), self.today);
+        // Offline feedback describes the visible feed, including older dates.
+        self.has_papers = feed::has_papers(state, self.subjects.as_ref(), self.today);
 
         if !self.has_opened {
             return;

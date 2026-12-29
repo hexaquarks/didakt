@@ -13,7 +13,7 @@ use crate::{
 
 use super::{InboxEvent, InboxState, ReadState, RefreshStatus};
 
-pub(super) const CHECKS_PER_VISIT: usize = 3;
+pub(super) const PENDING_CHECKS: usize = 3;
 
 const MAX_ARRIVALS: usize = 512;
 // Keep work IDs beyond the full metadata window. A busy overlapping
@@ -566,23 +566,29 @@ impl InboxState {
             event.subjects.insert(check.subject.clone());
         }
 
-        self.trim_arrivals();
+        self.trim_arrivals(observed_at.date());
         RefreshStatus::Complete
     }
 
-    fn trim_arrivals(&mut self) {
+    fn trim_arrivals(&mut self, today: Date) {
         let mut arrivals: Vec<_> = self
             .events
             .iter()
-            .filter(|(_, event)| event.verified_external())
+            .filter(|(_, event)| event.verified_external() && event.feed_date() != today)
             .map(|(key, event)| (event.observed_at, key.clone()))
             .collect();
-        if arrivals.len() <= MAX_ARRIVALS {
+        // Keep today intact even when a late historical page fills the cache.
+        let total = self
+            .events
+            .values()
+            .filter(|event| event.verified_external())
+            .count();
+        if total <= MAX_ARRIVALS {
             return;
         }
 
         arrivals.sort_unstable();
-        for (_, key) in arrivals.iter().take(arrivals.len() - MAX_ARRIVALS) {
+        for (_, key) in arrivals.iter().take(total - MAX_ARRIVALS) {
             self.events.remove(key);
             self.retired_works.push_back(key.clone());
         }
@@ -653,7 +659,7 @@ impl Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::inbox::feed::latest_day;
+    use crate::workspace::inbox::feed::has_papers;
     use crate::{discovery::Sources, paper::Paper};
 
     const SUBJECT: &str = "field:17";
@@ -765,14 +771,11 @@ mod tests {
             ..ArrivalBatch::default()
         };
         state.apply_arrivals(&check, Ok(batch), now);
-        assert_eq!(latest_day(&state, None, now.date()), Some((now.date(), 1)));
-        assert_eq!(
-            latest_day(&state, None, now.date().next_day().unwrap()),
-            Some((now.date(), 1))
-        );
+        assert!(has_papers(&state, None, now.date()));
+        assert!(has_papers(&state, None, now.date().next_day().unwrap()));
         assert_eq!(state.unseen_edition_count(), 1);
         let mut state = restart(&state);
-        assert_eq!(latest_day(&state, None, now.date()), None);
+        assert!(!has_papers(&state, None, now.date()));
         assert_eq!(state.unseen_edition_count(), 0);
         state.include_without_pdf = true;
         assert_eq!(state.unseen_edition_count(), 1);
@@ -1193,7 +1196,7 @@ mod tests {
         let expired = start + Duration::days(19);
         assert!(Check::new(&state, SUBJECT, expired, true).is_none());
         assert!(!state.visible_at(&state.events["W1"], expired.date()));
-        assert_eq!(latest_day(&state, None, expired.date()), None);
+        assert!(!has_papers(&state, None, expired.date()));
     }
 
     #[test]
@@ -1412,6 +1415,33 @@ mod tests {
         let refresh = Check::new(&state, SUBJECT, now, false).unwrap();
         state.apply_arrivals(&refresh, Ok(head()), now);
         assert!(Check::new(&state, SUBJECT, now, true).is_none());
+    }
+
+    #[test]
+    fn older_backfill_cannot_displace_today_from_the_retained_window() {
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(SUBJECT, now);
+        let check = Check::new(&state, SUBJECT, now, false).unwrap();
+        let today = ArrivalBatch {
+            papers: vec![paper(1, now.date())],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(today), now);
+
+        let next = Check::new(&state, SUBJECT, now, false).unwrap();
+        let yesterday = now.date().previous_day().unwrap();
+        let history = ArrivalBatch {
+            papers: (2..=MAX_ARRIVALS + 1)
+                .map(|index| paper(index, yesterday))
+                .collect(),
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&next, Ok(history), now);
+
+        let saved = restart(&state);
+        assert_eq!(saved.events.len(), MAX_ARRIVALS);
+        assert_eq!(saved.events["W1"].feed_date(), now.date());
     }
 
     #[test]

@@ -96,6 +96,11 @@ impl PdfLoading {
         glyph.is_some()
     }
 
+    pub(super) fn sidebar_glyph(&self, area: Rect) -> Option<&'static str> {
+        // A warm inbox normally finishes its disk read before the first frame is due.
+        self.glyph(Surface::Inbox, None, area, REVEAL_DELAY)
+    }
+
     pub(super) fn text_glyph(&self, surface: Surface, area: Rect) -> &'static str {
         self.glyph(surface, None, area, Duration::ZERO)
             .expect("text loading has no reveal delay")
