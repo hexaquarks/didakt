@@ -33,7 +33,7 @@ test('the static site uses the original wordmark and links to real local pages a
         const logo = page.locator('header .brand img');
         await expect(logo).toBeVisible();
         const image = await page.request.get(await logo.evaluate((element: HTMLImageElement) => element.src));
-        expect(await image.body()).toEqual(await readFile('../assets/didakt-dark.svg'));
+        expect(await image.body()).toEqual(await readFile('../docs/assets/didakt-dark.svg'));
         const links = await page
             .locator('a[href]')
             .evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
@@ -157,11 +157,13 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('zotero');
+    await expect(page.locator('.binding kbd')).toHaveText('i');
     await filter.fill('this is not a real binding');
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(132);
+    await expect(page.locator('.binding')).toHaveCount(133);
 });
 
 test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {
@@ -545,4 +547,36 @@ test('the terminal caret keeps blinking after a click unless motion is reduced',
     await expect(cursor).toHaveCSS('animation-play-state', 'running');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(cursor).toHaveCSS('animation-name', 'none');
+});
+
+test('the homepage highlights search and the guide lists all ten providers', async ({ page, hasTouch }) => {
+    await page.goto('/');
+    await expect(page.locator('.summary')).toContainText('Search millions of papers across 10 providers');
+    await expect(page.locator('.summary')).not.toContainText('Zotero');
+
+    if (hasTouch) {
+        await button(page, 'Open menu').click();
+    }
+    const docs = page.locator('header').getByRole('link', { name: 'Docs' });
+    if (!hasTouch) {
+        await docs.hover();
+        await expect(docs).toHaveCSS('text-decoration-line', 'none');
+    }
+    await docs.click();
+
+    await page.getByRole('link', { name: 'Search providers' }).click();
+    await expect(page.locator('#providers dt')).toHaveText([
+        'arXiv',
+        'OpenAlex',
+        'Europe PMC',
+        'DOAJ',
+        'HAL',
+        'PsyArXiv',
+        'OSTI',
+        'World Bank',
+        'eLife',
+        'USGS'
+    ]);
+    await expect(page.locator('#library')).toContainText('Zotero RDF');
+    await expect(page.locator('#help')).toContainText('Open in PDF viewer');
 });

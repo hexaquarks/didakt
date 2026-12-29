@@ -3,7 +3,7 @@
     import { tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import { page } from '$app/state';
-    import wordmark from '../../../assets/didakt-dark.svg?no-inline';
+    import wordmark from '../../../docs/assets/didakt-dark.svg?no-inline';
     import { links, repository } from '../lib/site';
     import { setSession, Workspace } from '../lib/playground/workspace.svelte';
     import './site.css';
@@ -151,7 +151,7 @@
         gap: 3px;
         padding: 8px 0;
         color: inherit;
-        text-underline-offset: 5px;
+        transition: color 150ms ease;
     }
 
     .external {
@@ -161,7 +161,6 @@
     nav a:hover,
     nav a[aria-current] {
         color: var(--accent);
-        text-decoration: underline;
     }
 
     .menu {
