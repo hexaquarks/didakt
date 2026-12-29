@@ -1974,6 +1974,11 @@ fn missing_pdf_offers_the_abstract_and_returns_to_the_filtered_saved_paper() {
     assert!(!render(&workspace).contains("PDF available"));
 
     press(&mut workspace, KeyCode::Esc);
+    let footer = saved_footer_label(&workspace, screen, "Abstract");
+    click(&mut workspace, screen, footer);
+    wait_for_screen(&mut workspace, "Only the abstract.");
+
+    press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Char('i'));
     wait_for_screen(&mut workspace, "Only the abstract.");
     press(&mut workspace, KeyCode::Esc);

@@ -417,9 +417,7 @@ impl Workspace {
             && self.browse.is_none()
             && !self.overlay_open()
             && let Some(reader) = &mut self.reader
-            && (reader.document().is_some()
-                || (key.code == KeyCode::Char('i')
-                    && reader.recovery() == Some(Recovery::Abstract)))
+            && reader.document().is_some()
         {
             if reader.link_key(key, self.graphics.get_mut()) {
                 return ControlFlow::Continue(());
@@ -583,6 +581,13 @@ impl Workspace {
             (code, KeyModifiers::NONE) if self.inbox_has_focus() => self.handle_inbox_key(code),
             (KeyCode::Char('+'), KeyModifiers::SHIFT) if self.focus.get() == Focus::Content => {
                 self.handle_content_key(KeyCode::Char('+'))
+            }
+            (KeyCode::Char('i'), KeyModifiers::NONE)
+                if self.focus.get() == Focus::Content
+                    && self.reader.as_ref().and_then(|reader| reader.recovery())
+                        == Some(Recovery::Abstract) =>
+            {
+                self.activate_reader_control(key.code);
             }
             (code, KeyModifiers::NONE) if self.focus.get() == Focus::Content => {
                 self.handle_content_key(code)

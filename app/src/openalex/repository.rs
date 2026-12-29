@@ -334,7 +334,7 @@ impl PdfCache {
             let details = psyarxiv::version_url(native, version);
             let response = fetch_metadata(self, &super::index_client()?, repo, details)
                 .await
-                .map_err(|error| io::Error::other(error.into_message()))?;
+                .map_err(|error| self.repositories.gate(repo).download_error(error))?;
             if !response.is_some_and(|body| psyarxiv::available(&body.bytes, native, version, &url))
             {
                 return Err(io::Error::new(

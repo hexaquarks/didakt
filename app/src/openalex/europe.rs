@@ -359,7 +359,13 @@ impl crate::pdf::PdfCache {
             }
 
             return self.stage_article(url).await.map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.into_message())
+                // The archive gate rejects either a disabled source or a temporary pause.
+                let kind = if self.europe.enabled.load(Ordering::Acquire) {
+                    std::io::ErrorKind::WouldBlock
+                } else {
+                    std::io::ErrorKind::PermissionDenied
+                };
+                std::io::Error::new(kind, error.into_message())
             })?;
         }
 
@@ -971,19 +977,19 @@ mod tests {
         let worker = cache.clone();
         let cancelled = AtomicBool::new(false);
 
-        let check_blocked = || {
+        let check_blocked = |expected| {
             let preview = worker.download_preview_pdf(&id, &url, &cancelled);
             let reader = worker.open(&id, &url);
             for error in [preview.err().unwrap(), reader.err().unwrap()] {
-                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                assert_eq!(error.kind(), expected);
             }
         };
 
         cache.europe.set_enabled(false);
-        check_blocked();
+        check_blocked(std::io::ErrorKind::PermissionDenied);
         cache.europe.set_enabled(true);
         cache.europe.pause(None);
-        check_blocked();
+        check_blocked(std::io::ErrorKind::WouldBlock);
     }
 
     #[test]

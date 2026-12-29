@@ -16,10 +16,7 @@ use tempfile::NamedTempFile;
 use super::{
     PDF_USER_AGENT, PdfCache, PreviewPdf, page_bounds_script, parse_page_dimensions, pdf_digest,
 };
-use crate::{
-    discovery::{DiscoveryError, Repository},
-    paper::PaperId,
-};
+use crate::{discovery::Repository, paper::PaperId};
 
 const PMC_CLOUD: &str = "pmc-oa-opendata.s3.amazonaws.com";
 const MAX_DISCOVERY_PAGES: usize = 1_000;
@@ -173,10 +170,6 @@ impl std::fmt::Display for ArchiveRestriction {
 
 impl std::error::Error for ArchiveRestriction {}
 
-fn denied(error: DiscoveryError) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, error.into_message())
-}
-
 #[derive(Debug, Default)]
 pub(super) struct Publishers {
     hosts: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Host>>>>,
@@ -255,11 +248,9 @@ fn check_response(
     }
 
     if let Some(repo) = repository {
-        cache
-            .repositories
-            .gate(repo)
-            .available(repo)
-            .map_err(denied)?;
+        let gate = cache.repositories.gate(repo);
+        gate.available(repo)
+            .map_err(|error| gate.download_error(error))?;
     }
     Ok(())
 }
@@ -275,14 +266,14 @@ async fn fetch(
     for _ in 0..=MAX_REDIRECTS {
         let repository = url.domain().and_then(Repository::file_host);
         let _permit = match repository {
-            Some(repo) => Some(
-                cache
-                    .repositories
-                    .gate(repo)
+            Some(repo) => {
+                let gate = cache.repositories.gate(repo);
+                let permit = gate
                     .reserve(repo)
                     .await
-                    .map_err(denied)?,
-            ),
+                    .map_err(|error| gate.download_error(error))?;
+                Some(permit)
+            }
             None => None,
         };
         let mut publisher = match publishers {
@@ -611,7 +602,17 @@ mod tests {
         cache.repositories.gate(Repository::Hal).pause(None);
         let file = "https://hal.science/hal-03721216v1/document";
         let denied = runtime.block_on(cache.stage_external(file)).unwrap_err();
-        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(denied.kind(), io::ErrorKind::WouldBlock);
+        cache
+            .repositories
+            .configure(crate::discovery::Sources::UNAVAILABLE);
+        let disabled = runtime.block_on(cache.stage_external(file)).unwrap_err();
+        assert_eq!(disabled.kind(), io::ErrorKind::PermissionDenied);
+        cache
+            .repositories
+            .configure(crate::discovery::Sources::only(
+                crate::discovery::Provider::Repository(Repository::PsyArxiv),
+            ));
 
         let version = std::num::NonZeroU32::new(1);
         let id = PaperId::repository("PSY-4gtzd", version, &"a".repeat(64)).unwrap();
@@ -858,7 +859,7 @@ mod tests {
         let repair = cache.stage_edition(&hal, url);
         assert_eq!(
             runtime.block_on(repair).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
+            io::ErrorKind::WouldBlock
         );
 
         let wrong = cache.stage_repository("HAL-hal-12345678", NonZeroU32::new(1), url);
@@ -897,10 +898,7 @@ mod tests {
         };
         check(Some(&mut host)).unwrap();
         cache.repositories.gate(Repository::Hal).pause(None);
-        assert_eq!(
-            check(None).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
+        assert_eq!(check(None).unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert!(host.retry.is_none());
     }
 }

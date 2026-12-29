@@ -162,7 +162,7 @@ impl OpenFailure {
                     ("Cannot run mutool. Check the MuPDF installation.", true)
                 }
                 ErrorKind::NotFound if restoring && source => ("PDF not saved locally.", true),
-                ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
+                ErrorKind::NotFound | ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
                     ("PDF unavailable.", false)
                 }
                 ErrorKind::InvalidData => ("PDF could not be verified.", false),

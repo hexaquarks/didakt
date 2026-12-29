@@ -89,6 +89,23 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 }
 
 #[test]
+fn a_withdrawn_edition_and_a_cache_only_miss_have_different_recovery() {
+    use crate::workspace::reader::Recovery;
+
+    let id = PaperId::repository("PSY-4gtzd", Some(NonZeroU32::MIN), &"a".repeat(64)).unwrap();
+    let mut paper = test_paper(id);
+    paper.pdf_url = "https://www.psyarxiv.org/preprint/4gtzd/v1.pdf".into();
+    let mut reader = crate::workspace::reader::Reader::new(paper);
+
+    for (restoring, expected) in [(false, Recovery::Abstract), (true, Recovery::Retry)] {
+        reader.restoring = restoring;
+        let missing = std::io::ErrorKind::NotFound.into();
+        reader.finish_open(Err(missing), ReadingPosition::default());
+        assert!(reader.recovery() == Some(expected));
+    }
+}
+
+#[test]
 fn saved_range_persists_a_presented_clamp_after_shrink() {
     let profile = tempfile::tempdir().unwrap();
     let library_dir = profile.path().join("library");

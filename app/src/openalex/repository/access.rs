@@ -73,6 +73,22 @@ impl Gate {
         self.paused.lock().unwrap().is_some_and(|until| until > now)
     }
 
+    pub(crate) fn download_error(&self, error: DiscoveryError) -> std::io::Error {
+        use std::io::ErrorKind;
+
+        let kind = if !self.enabled.load(Ordering::Acquire) {
+            ErrorKind::PermissionDenied
+        } else if self.paused_at(Instant::now()) {
+            ErrorKind::WouldBlock
+        } else if matches!(error, DiscoveryError::Unavailable(_)) {
+            ErrorKind::ConnectionAborted
+        } else {
+            ErrorKind::InvalidInput
+        };
+
+        std::io::Error::new(kind, error.into_message())
+    }
+
     pub(crate) fn available(&self, repo: Repository) -> Result<(), DiscoveryError> {
         let name = repo.name();
         if !self.enabled.load(Ordering::Acquire) {
