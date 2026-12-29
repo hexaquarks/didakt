@@ -63,8 +63,8 @@ pub(crate) struct PreviewRows {
 }
 
 pub(crate) struct SourceLine {
-    /// Original character column at each terminal cell, excluding title padding.
-    pub(crate) columns: Vec<Vec<usize>>,
+    /// Original character range at each terminal cell, excluding title padding.
+    pub(crate) columns: Vec<Vec<Range<usize>>>,
     pub(crate) rows: Vec<(Line<'static>, Vec<RowLink>)>,
     pub(crate) links: Vec<SourceLabel>,
     /// Styles keyed by source bytes, before Markdown markers and destinations are hidden.
@@ -314,7 +314,7 @@ impl Markdown {
                 let start = source_lines.starts[line];
                 let before = renderer.text.len();
                 renderer.write_link(&label, dest_url.to_string());
-                source_lines.source_bytes.push((before, range.start));
+                source_lines.source_bytes.push((before, range.clone()));
                 source_lines.labels[line].push(SourceLabel {
                     bytes: range.start - start..range.end - start,
                     label,
@@ -463,7 +463,7 @@ struct SourceLines {
     rendered: Vec<Range<usize>>,
     labels: Vec<Vec<SourceLabel>>,
     source_styles: Vec<Vec<StyledText>>,
-    source_bytes: Vec<(usize, usize)>,
+    source_bytes: Vec<(usize, Range<usize>)>,
     current: usize,
 }
 
@@ -543,6 +543,25 @@ impl SourceLines {
         }
 
         let before = renderer.text.len();
+        if let Event::InlineMath(body) | Event::DisplayMath(body) = &event {
+            let body = body.clone();
+            renderer.render(event, range.clone());
+            let rendered = renderer.text[before..].trim();
+            if !rendered.is_empty() && renderer.source[range.clone()].contains(rendered) {
+                self.map_text(renderer, before, range, rendered);
+            } else if !rendered.is_empty() {
+                // Transformed math has no one-to-one glyph mapping. Select the
+                // expression as a unit, leaving its delimiters intact.
+                let original = &renderer.source[range.clone()];
+                let bytes = match original.find(body.as_ref()) {
+                    Some(start) => range.start + start..range.start + start + body.len(),
+                    None => range,
+                };
+                self.source_bytes.push((before, bytes));
+            }
+            return;
+        }
+
         let content = match &event {
             Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) | Event::Code(text) => {
                 Some(text.clone())
@@ -553,7 +572,7 @@ impl SourceLines {
         if let Some(text) = content {
             self.map_text(renderer, before, range, &text);
         } else if before < renderer.text.len() {
-            self.source_bytes.push((before, offset));
+            self.source_bytes.push((before, offset..offset + 1));
         }
     }
 
@@ -571,8 +590,9 @@ impl SourceLines {
             return;
         }
         let original = &renderer.source[range.clone()];
-        let Some(start) = original.find(text) else {
-            self.source_bytes.push((before, range.start));
+        let entity = original.starts_with('&') && original.ends_with(';') && text != original;
+        let Some(start) = original.find(text).filter(|_| !entity) else {
+            self.source_bytes.push((before, range));
             return;
         };
 
@@ -586,7 +606,9 @@ impl SourceLines {
                 _ => ch.len_utf8(),
             };
             end = end.saturating_sub(width).max(before);
-            self.source_bytes.push((end, range.start + start + byte));
+            let source = range.start + start + byte;
+            self.source_bytes
+                .push((end, source..source + ch.len_utf8()));
         }
         self.source_bytes[first..].reverse();
     }
@@ -652,11 +674,15 @@ impl SourceLines {
                         let index = self
                             .source_bytes
                             .partition_point(|&(offset, _)| offset <= rendered);
-                        let source_byte = self.source_bytes[..index]
+                        let bytes = self.source_bytes[..index]
                             .last()
-                            .map_or(line_start, |&(_, byte)| byte);
-                        let column = offsets.partition_point(|&offset| offset < source_byte);
-                        cells.extend(std::iter::repeat_n(column, usize::from(glyph.cell_width())));
+                            .map_or(line_start..line_start, |(_, bytes)| bytes.clone());
+                        let first = offsets.partition_point(|&offset| offset < bytes.start);
+                        let end = offsets.partition_point(|&offset| offset < bytes.end);
+                        cells.extend(std::iter::repeat_n(
+                            first..end,
+                            usize::from(glyph.cell_width()),
+                        ));
                     }
                     columns.push(cells);
                     rows.push(markdown.linked_row(start + row.start..start + row.end, width));

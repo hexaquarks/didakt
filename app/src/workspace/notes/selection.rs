@@ -19,15 +19,21 @@ pub(super) fn glyph_width(glyph: &str) -> u16 {
     glyph.cell_width()
 }
 
+#[derive(Clone, Copy)]
+struct Hit {
+    first: DataCursor,
+    last: DataCursor,
+}
+
 pub(super) struct Drag {
-    anchor: DataCursor,
+    anchor: Hit,
     hits: Hits,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Hits {
     area: Rect,
-    rows: Vec<Vec<DataCursor>>,
+    rows: Vec<Vec<Hit>>,
 }
 
 impl Hits {
@@ -68,7 +74,14 @@ impl Hits {
                     usize::from(glyph_width(glyph))
                 };
                 let offset = source_column(position, links, labels, source);
-                cells.extend(std::iter::repeat_n(DataCursor(line, offset), width));
+                let cursor = DataCursor(line, offset);
+                cells.extend(std::iter::repeat_n(
+                    Hit {
+                        first: cursor,
+                        last: cursor,
+                    },
+                    width,
+                ));
                 position += glyph.chars().count();
             }
             self.rows.push(cells);
@@ -83,12 +96,18 @@ impl Hits {
         height: u16,
     ) {
         for row in rendered.columns.iter().skip(skip).take(usize::from(height)) {
-            self.rows
-                .push(row.iter().map(|&column| DataCursor(line, column)).collect());
+            self.rows.push(
+                row.iter()
+                    .map(|columns| Hit {
+                        first: DataCursor(line, columns.start),
+                        last: DataCursor(line, columns.end.saturating_sub(1).max(columns.start)),
+                    })
+                    .collect(),
+            );
         }
     }
 
-    fn at(&self, point: Position, dragging: bool) -> Option<DataCursor> {
+    fn at(&self, point: Position, dragging: bool) -> Option<Hit> {
         if !self.area.contains(point) {
             return None;
         }
@@ -207,7 +226,12 @@ impl MarkdownEditor {
                     return false;
                 };
                 if let Some(head) = drag.hits.at(point, true) {
-                    self.select_range(drag.anchor, head, mode);
+                    let anchor = drag.anchor;
+                    if anchor.first <= head.first {
+                        self.select_range(anchor.first, head.last, mode);
+                    } else {
+                        self.select_range(anchor.last, head.first, mode);
+                    }
                 }
                 true
             }
@@ -352,7 +376,7 @@ mod tests {
             .hits
             .rows
             .iter()
-            .position(|row| row.first() == Some(&DataCursor(2, 0)))
+            .position(|row| row.first().is_some_and(|hit| hit.first == DataCursor(2, 0)))
             .unwrap() as u16;
         assert!(editor.select_mouse(mouse(MouseEventKind::Down(left), 14, start), Vim));
         for column in 15..=20 {
@@ -388,6 +412,42 @@ mod tests {
                 } else {
                     assert!(editor.handle_key(y, mode));
                     assert_eq!(editor.source(), format!("first\n{prefix}y"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rendered_endpoints_select_whole_source_tokens_in_both_directions() {
+        for (line, start, end, selected, replaced) in [
+            ("Value $abc$", 6, 8, "abc", "Value $y$"),
+            ("A &amp; B", 0, 2, "A &amp;", "y B"),
+            ("A &copy; B", 0, 2, "A &copy;", "y B"),
+        ] {
+            for mode in [Standard, Vim] {
+                for (from, to) in [(start, end), (end, start)] {
+                    let source = format!("first\n{line}");
+                    let mut editor = MarkdownEditor::new(&source);
+                    let mut terminal = Terminal::new(TestBackend::new(32, 5)).unwrap();
+                    terminal
+                        .draw(|frame| editor.draw(frame, frame.area(), true, mode, false))
+                        .unwrap();
+                    let gutter = if mode == Vim { 2 } else { 0 };
+                    drag(
+                        Body::Editor(&mut editor),
+                        mode,
+                        (from + gutter, 1),
+                        (to + gutter, 1),
+                    );
+                    assert_eq!(editor.selected_text().as_deref(), Some(selected), "{line}");
+                    let y = KeyCode::Char('y').into();
+                    if mode == Vim {
+                        assert_eq!(editor.copy_key(y).as_deref(), Some(selected));
+                        assert_eq!(editor.source(), source);
+                    } else {
+                        assert!(editor.handle_key(y, mode));
+                        assert_eq!(editor.source(), format!("first\n{replaced}"));
+                    }
                 }
             }
         }
