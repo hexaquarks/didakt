@@ -2261,3 +2261,70 @@ fn level_feedback_expires_without_changing_the_selected_skill() {
     assert!(assistant.conversation().unwrap().level_changed.is_none());
     assert_eq!(assistant.level_override().unwrap().label(), "Advanced");
 }
+
+#[test]
+fn empty_chat_crow_yields_to_suggestions_and_the_first_exchange() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    let mut terminal = Terminal::new(TestBackend::new(50, 32)).unwrap();
+    let mut draw = |assistant: &Assistant, page| {
+        assistant
+            .crow
+            .begin_frame(crate::theme::ThemeName::Texo, false);
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), page, true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        let screen = terminal.backend().to_string();
+        let visible = screen.contains('█');
+        assert_eq!(
+            assistant
+                .crow
+                .needs_redraw(Instant::now() + Duration::from_secs(5)),
+            visible
+        );
+        screen
+    };
+
+    assert!(draw(&assistant, None).contains("No paper open"));
+    assistant.select_paper(Some(&id));
+    assert!(draw(&assistant, Some(1)).contains('█'));
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('/'),
+        KeyModifiers::NONE,
+    );
+    assert!(assistant.command_suggestions_open());
+    assert!(!draw(&assistant, Some(1)).contains('█'));
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+
+    assistant.paste_into_draft("What was detected?");
+    let draft = draw(&assistant, Some(1));
+    assert!(draft.contains("What was detected?"));
+    assert!(draft.contains('█'));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert!(!draw(&assistant, Some(1)).contains('█'));
+
+    request.reply.send(Ok(supported("Photons.", 1))).unwrap();
+    finish(&mut assistant);
+    let reply = draw(&assistant, Some(1));
+    assert!(reply.contains("Photons."));
+    assert!(!reply.contains('█'));
+
+    assistant.select_paper(Some(&version(2)));
+    assert!(draw(&assistant, Some(1)).contains('█'));
+}

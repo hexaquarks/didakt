@@ -6,6 +6,7 @@ pub mod citation;
 pub mod conversation_storage;
 pub mod discovery;
 pub mod library;
+mod loading;
 mod markdown;
 mod math;
 mod openalex;

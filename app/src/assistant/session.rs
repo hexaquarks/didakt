@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::task::JoinSet;
 
+use crate::loading;
 use crate::paper::PaperId;
 use crate::pdf::{PdfDocument, TextState};
 use crate::scrollbar::{ListScroll, Scroll};
@@ -39,7 +40,6 @@ use super::usage::Usage;
 const MAX_CACHED_FINDINGS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 const MAX_IDLE_COMMAND_BYTES: usize = 32;
 const LEVEL_FEEDBACK_DURATION: Duration = Duration::from_secs(3);
-const THINKING_FRAME_INTERVAL: Duration = Duration::from_millis(150);
 
 /// Updates produced by a paper's request. Only a finalized turn belongs in saved conversation history.
 #[derive(Debug, PartialEq, Eq)]
@@ -127,6 +127,7 @@ pub struct Assistant {
     login_usage: JoinSet<Option<Usage>>,
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
+    pub(crate) crow: super::panel::crow::Crow,
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
     pub(super) citations: RefCell<super::citations::Citations>,
     conversations: HashMap<PaperId, Conversation>,
@@ -1264,7 +1265,7 @@ impl AnswerJob {
 
     pub(super) fn thinking_step(&self) -> Option<u128> {
         self.thinking
-            .then(|| self.elapsed.as_millis() / THINKING_FRAME_INTERVAL.as_millis())
+            .then(|| self.elapsed.as_millis() / loading::FRAME_INTERVAL.as_millis())
     }
 
     pub(super) fn elapsed_seconds(&self) -> u64 {

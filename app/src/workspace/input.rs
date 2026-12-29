@@ -842,6 +842,10 @@ impl Workspace {
             reader.pages.get_mut().cancel_drag();
         }
 
+        if let Some(dialog) = &mut self.paper_information {
+            dialog.cancel_drag();
+        }
+
         if let Some(help) = &mut self.shortcuts {
             help.cancel_drag();
         }
@@ -1868,7 +1872,9 @@ impl Workspace {
         let Some(dialog) = &mut self.paper_information else {
             return;
         };
+        dialog.auto_copy = self.editor_settings.auto_copy;
         if super::cite::requested(&event, dialog.cite.get()) {
+            dialog.cancel_drag();
             let paper = dialog.paper.clone();
             self.open_citation(&paper);
         } else if dialog.handle(event, self.graphics.get_mut()) {

@@ -3152,7 +3152,7 @@ fn a_held_download_shows_progress_until_original_pixels_arrive() {
 }
 
 fn is_pdf_spinner(glyph: char) -> bool {
-    "◐◓◑◒".contains(glyph)
+    "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(glyph)
 }
 
 #[test]

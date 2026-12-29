@@ -587,3 +587,24 @@ test('the homepage highlights search and the guide lists all ten providers', asy
     await expect(page.locator('#library')).toContainText('Zotero RDF');
     await expect(page.locator('#help')).toContainText('Open in PDF viewer');
 });
+
+test('paper details show the abstract and copy the reference link', async ({ page }) => {
+    await start(page);
+    await page.locator('.paper-title button').first().press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Abstract' })).toBeVisible();
+    const source = dialog.getByRole('link', { name: 'Europe PMC PMC3966847' });
+    await expect(source).toHaveAttribute('href', 'https://europepmc.org/article/PMC/PMC3966847');
+    await expect(source).toHaveAttribute('target', '_blank');
+    await expect(dialog).toContainText('2014-03-26');
+    await expect(dialog.locator('.summary')).toHaveCSS('user-select', 'text');
+    await expect.poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+    await page.keyboard.press('d');
+    await expect(page.locator('html')).toHaveAttribute(
+        'data-copied',
+        'https://doi.org/10.1371/journal.pone.0092895'
+    );
+    await page.keyboard.press('y');
+    await expect(dialog).toHaveAccessibleName('Cite paper');
+});
