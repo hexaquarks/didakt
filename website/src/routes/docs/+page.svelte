@@ -141,7 +141,6 @@
                 </tr>
             </tbody>
         </table>
-        <p>Konsole may show minor redraw artifacts and missing search highlights.</p>
         <p>
             Without graphics support, Didakt automatically falls back to searchable PDF text. Graphics support
             may vary inside terminal multiplexers.

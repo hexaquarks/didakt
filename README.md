@@ -84,7 +84,5 @@ See [system requirements](https://didakt.vercel.app/docs/#install) for Linux and
 | <img src="docs/assets/terminals/konsole.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://apps.kde.org/konsole/">Konsole</a> | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | 🟠 Limited |
 | Terminals without graphics support | Plain text | 🟡 Fallback |
 
-Konsole may show minor redraw artifacts and missing search highlights.
-
 Without graphics support, Didakt automatically falls back to searchable PDF text.
 Graphics support may vary inside terminal multiplexers.
