@@ -78,7 +78,13 @@ See [system requirements](https://didakt.vercel.app/docs/#install) for Linux and
 | <img src="docs/assets/terminals/wezterm.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://wezterm.org/">WezTerm</a> | [Inline images protocol](https://iterm2.com/documentation-images.html) | ✅ Built-in |
 | <img src="docs/assets/terminals/iterm2.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://iterm2.com/">iTerm2</a> | [Inline images protocol](https://iterm2.com/documentation-images.html) | ✅ Built-in |
 | <img src="docs/assets/terminals/windows-terminal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://github.com/microsoft/terminal">Windows Terminal</a> (≥ 1.22.10352.0) | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | ✅ Built-in |
+| <img src="docs/assets/terminals/rio.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://rioterm.com/">Rio</a> | [Kitty Unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders) | ✅ Built-in |
+| <img src="docs/assets/terminals/foot.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://codeberg.org/dnkl/foot">foot</a> | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | ✅ Built-in |
+| <img src="docs/assets/terminals/mlterm.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://mlterm.sourceforge.net/">mlterm</a> | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | ✅ Built-in |
+| <img src="docs/assets/terminals/konsole.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://apps.kde.org/konsole/">Konsole</a> | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | 🟠 Limited |
 | Terminals without graphics support | Plain text | 🟡 Fallback |
+
+Konsole may show minor redraw artifacts and missing search highlights.
 
 Without graphics support, Didakt automatically falls back to searchable PDF text.
 Graphics support may vary inside terminal multiplexers.

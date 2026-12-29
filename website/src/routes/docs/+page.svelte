@@ -27,7 +27,11 @@
             url: 'https://github.com/microsoft/terminal',
             version: '1.22.10352.0',
             protocol: sixel
-        }
+        },
+        { name: 'Rio', url: 'https://rioterm.com/', protocol: kitty },
+        { name: 'foot', url: 'https://codeberg.org/dnkl/foot', protocol: sixel },
+        { name: 'mlterm', url: 'https://mlterm.sourceforge.net/', protocol: sixel },
+        { name: 'Konsole', url: 'https://apps.kde.org/konsole/', protocol: sixel, support: 'Limited' }
     ];
 
     const chapters = [
@@ -127,7 +131,7 @@
                                 {terminal.protocol.name}
                             </a>
                         </td>
-                        <td>Built-in</td>
+                        <td>{terminal.support ?? 'Built-in'}</td>
                     </tr>
                 {/each}
                 <tr>
@@ -137,6 +141,7 @@
                 </tr>
             </tbody>
         </table>
+        <p>Konsole may show minor redraw artifacts and missing search highlights.</p>
         <p>
             Without graphics support, Didakt automatically falls back to searchable PDF text. Graphics support
             may vary inside terminal multiplexers.
