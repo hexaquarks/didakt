@@ -47,8 +47,7 @@ pub(in crate::workspace) fn draw_thumbnail(
         ..area
     };
     let paper = preview.paper;
-    let notice = preview.notice(bounds.width);
-    let status = if notice.is_some() {
+    let status = if preview.notice().is_some() {
         Status::NoPdf
     } else {
         thumbnails.draw(frame, bounds, rows.clone(), paper)
@@ -65,7 +64,10 @@ pub(in crate::workspace) fn draw_thumbnail(
             return;
         }
         Status::Loading { active: false } => return,
-        Status::NoPdf => notice.unwrap_or("No PDF"),
+        Status::NoPdf => {
+            preview.draw_record_label(frame, area, middle.y);
+            return;
+        }
         Status::Unavailable => "No preview",
     };
 

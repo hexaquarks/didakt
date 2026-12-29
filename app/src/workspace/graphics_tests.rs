@@ -221,7 +221,7 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         let missing = draw(&workspace);
         assert_eq!(
             selected_title(&missing),
-            "Unavailable edition  No PDF",
+            "Unavailable edition  No PDF found",
             "{missing}"
         );
         assert_eq!(missing.matches("No PDF").count(), 1, "{missing}");
@@ -232,7 +232,7 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         assert!(
             matches!(
                 selected_title(&unknown).as_str(),
-                "Unverified edition  Check failed" | "Unverified edition  PDF check failed"
+                "Unverified edition  PDF unknown" | "Unverified edition  PDF access unknown"
             ),
             "{unknown}"
         );
@@ -260,7 +260,55 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
 
     let wide = render(&workspace);
     assert_eq!(wide.matches("No PDF").count(), 1, "{wide}");
-    assert!(!wide.contains("PDF check failed"), "{wide}");
+    assert!(!wide.contains("PDF access unknown"), "{wide}");
+
+    press(&mut workspace, KeyCode::Down);
+    let unknown = render(&workspace);
+    assert!(unknown.contains("PDF access"), "{unknown}");
+    assert!(unknown.contains("unknown"), "{unknown}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let details = render(&workspace);
+    assert!(details.contains("Source"), "{details}");
+    assert!(details.contains("PDF access unknown"), "{details}");
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace).contains("Unverified edition"));
+}
+
+#[test]
+fn saved_unverified_pdf_has_one_notice_and_opens_details() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let mut paper = test_paper(PaperId::record("W43").unwrap());
+    paper.pdf_url.clear();
+    paper.pdf_check_failed = true;
+    paper.summary = "Summary without a verified download".into();
+    Library::new(library.clone()).ensure_saved(paper).unwrap();
+
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    press(&mut workspace, KeyCode::Tab);
+    let saved = wait_for_frame(&mut workspace, |frame| frame.contains("PDF access"));
+    assert_eq!(saved.matches("unknown").count(), 1, "{saved}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let details = render(&workspace);
+    assert!(details.contains("PDF access unknown"), "{details}");
+    assert!(
+        details.contains("Summary without a verified download"),
+        "{details}"
+    );
+    assert!(!workspace.pdf_graphics_pending());
+
+    press(&mut workspace, KeyCode::Esc);
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 12)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let compact = terminal.backend().to_string();
+    assert_eq!(
+        compact.matches("PDF access unknown").count(),
+        1,
+        "{compact}"
+    );
 }
 
 #[test]

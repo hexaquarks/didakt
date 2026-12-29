@@ -254,10 +254,10 @@ fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
     record.pdf_url.clear();
 
     for (width, height, surface, failed, label) in [
-        (32, 16, Surface::Discover, false, "No PDF"),
-        (16, 6, Surface::Inbox, false, "No PDF"),
-        (32, 16, Surface::Discover, true, "PDF check failed"),
-        (16, 6, Surface::Inbox, true, "Check failed"),
+        (32, 16, Surface::Discover, false, "No PDF found"),
+        (16, 6, Surface::Inbox, false, "No PDF found"),
+        (32, 16, Surface::Discover, true, "PDF access unknown"),
+        (16, 6, Surface::Inbox, true, "PDF access"),
     ] {
         record.pdf_check_failed = failed;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -280,6 +280,12 @@ fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
         let middle = height / 2;
         let row: String = (0..width).map(|x| buffer[(x, middle)].symbol()).collect();
         assert_eq!(row, format!("{label:^width$}", width = width as usize));
+        if label == "PDF access" {
+            let next: String = (0..width)
+                .map(|x| buffer[(x, middle + 1)].symbol())
+                .collect();
+            assert_eq!(next.trim(), "unknown");
+        }
         assert!(!preview.is_pending());
     }
 }

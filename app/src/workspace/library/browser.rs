@@ -731,10 +731,10 @@ fn paper_metadata(
     let mut lines = Vec::new();
     let mut status = if !id.has_pdf() {
         let preview = super::PaperPreview::new(paper, dashboard.saved());
-        match preview.notice(width as u16) {
-            Some(notice) => Line::styled(notice, theme::muted()),
-            None if preview_center_visible => Line::default(),
-            None => Line::styled("No PDF", theme::muted()),
+        if preview_center_visible && !preview.linked {
+            Line::default()
+        } else {
+            Line::styled(preview.record_label(status_width as u16), theme::muted())
         }
     } else if let Some(progress) = progress {
         let finished = dashboard.queue.is_finished(id);

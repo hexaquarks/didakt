@@ -251,8 +251,7 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
     }
 
     let paper = target.paper;
-    let notice = target.notice(image.width);
-    let status = if notice.is_some() {
+    let status = if target.notice().is_some() {
         Status::Unavailable
     } else {
         preview.draw(frame, image, paper, dimmed)
@@ -266,11 +265,7 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
             "Loading preview…"
         }
         Status::Unavailable if !paper.id.has_pdf() => {
-            let middle = Rect::new(image.x, image.y + image.height / 2, image.width, 1);
-            frame.render_widget(
-                Line::styled(notice.unwrap_or("No PDF"), theme::muted()).centered(),
-                middle,
-            );
+            target.draw_record_label(frame, image, image.y + image.height / 2);
             return;
         }
         Status::Unavailable if bounds.width <= COMPACT_THUMBNAIL_WIDTH => "No preview",
@@ -1976,7 +1971,7 @@ fn draw_papers(
             let selected = index == discovery.result_cursor;
             let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
                 let preview = PaperPreview::new(paper, saved);
-                let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
+                let notice = preview.record_label(notice_width as u16);
                 (notice.len() <= notice_width).then_some(notice)
             } else {
                 None

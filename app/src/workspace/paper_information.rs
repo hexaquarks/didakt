@@ -69,13 +69,11 @@ pub(super) struct Dialog {
 
 impl Dialog {
     pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
-        let notice = preview
-            .notice(WIDTH)
-            .unwrap_or(if preview.paper.id.has_pdf() {
-                "PDF available"
-            } else {
-                "No readable PDF"
-            });
+        let notice = preview.notice().unwrap_or(if preview.paper.id.has_pdf() {
+            "PDF available"
+        } else {
+            "No readable PDF"
+        });
         Self::with_availability(preview.paper, notice)
     }
 
