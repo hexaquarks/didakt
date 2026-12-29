@@ -1906,7 +1906,10 @@ fn doaj_star_survives_restart_in_the_inbox_picker() {
     let mut workspace = open();
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
     press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
-    click_label(&mut workspace, 120, 28, "DOAJ");
+    click_label(&mut workspace, 120, 28, "Custom");
+    click_label(&mut workspace, 120, 28, "☐ DOAJ");
+    click_label(&mut workspace, 120, 28, "☑ OpenAlex");
+    assert!(render(&workspace, 120, 28).contains("1 of 10 selected"));
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
 
     press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
