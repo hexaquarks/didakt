@@ -19,7 +19,12 @@ pub(super) fn glyph_width(glyph: &str) -> u16 {
     glyph.cell_width()
 }
 
-#[derive(Default)]
+pub(super) struct Drag {
+    anchor: DataCursor,
+    hits: Hits,
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Hits {
     area: Rect,
     rows: Vec<Vec<DataCursor>>,
@@ -236,15 +241,21 @@ impl MarkdownEditor {
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.clear_selection();
-                self.drag = self.hybrid.get_mut().hits.at(point, false);
+                // Moving the caret reveals raw Markdown and can reflow rows above
+                // the pointer. Finish this gesture against the layout it began on.
+                let hits = &self.hybrid.get_mut().hits;
+                self.drag = hits.at(point, false).map(|anchor| Drag {
+                    anchor,
+                    hits: hits.clone(),
+                });
                 self.drag.is_some()
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                let Some(anchor) = self.drag else {
+                let Some(drag) = &self.drag else {
                     return false;
                 };
-                if let Some(head) = self.hybrid.get_mut().hits.at(point, true) {
-                    self.select_range(anchor, head, mode);
+                if let Some(head) = drag.hits.at(point, true) {
+                    self.select_range(drag.anchor, head, mode);
                 }
                 true
             }
@@ -368,6 +379,36 @@ mod tests {
 
         assert!(editor.handle_key(KeyCode::Char('P').into(), Vim));
         assert_eq!(editor.source(), format!("a{text}{text}z"));
+    }
+
+    #[test]
+    fn drag_keeps_the_pressed_row_when_the_heading_above_reflows() {
+        let mut editor = MarkdownEditor::new(
+            "# Stellar populations\n\nCompare the stellar mass estimates across filters.",
+        );
+        let mut terminal = Terminal::new(TestBackend::new(22, 7)).unwrap();
+        let mut draw = |editor: &MarkdownEditor| {
+            terminal
+                .draw(|frame| editor.draw(frame, frame.area(), true, Vim, false))
+                .unwrap();
+        };
+        draw(&editor);
+        let left = MouseButton::Left;
+        let start = editor
+            .hybrid
+            .borrow()
+            .hits
+            .rows
+            .iter()
+            .position(|row| row.first() == Some(&DataCursor(2, 0)))
+            .unwrap() as u16;
+        assert!(editor.select_mouse(mouse(MouseEventKind::Down(left), 14, start), Vim));
+        for column in 15..=20 {
+            assert!(editor.select_mouse(mouse(MouseEventKind::Drag(left), column, start), Vim));
+            draw(&editor);
+        }
+        assert!(editor.select_mouse(mouse(MouseEventKind::Up(left), 20, start), Vim));
+        assert_eq!(editor.selected_text().as_deref(), Some("stellar"));
     }
 
     #[test]

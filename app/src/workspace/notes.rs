@@ -159,7 +159,7 @@ pub(super) struct MarkdownEditor {
     widget: RefCell<TextArea<'static>>,
     hybrid: RefCell<Hybrid>,
     vim: vim::Vim,
-    drag: Option<DataCursor>,
+    drag: Option<selection::Drag>,
 }
 
 pub(super) enum Paste {
