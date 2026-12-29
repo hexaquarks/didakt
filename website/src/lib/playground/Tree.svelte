@@ -5,8 +5,15 @@
     import { useWorkspace, type Collection } from './workspace.svelte';
 
     const w = useWorkspace();
-    let expanded = $state(true);
+    let followingExpanded = $state(true);
+    let projectsExpanded = $state(true);
     let tree: HTMLElement;
+    let manager: HTMLButtonElement;
+
+    function toggleProjects() {
+        projectsExpanded = !projectsExpanded;
+        manager.focus();
+    }
 
     function openProject(index: number, section: 'Project' | 'Notebook' = 'Project') {
         w.projectIndex = index;
@@ -28,14 +35,18 @@
             case 'ArrowRight': {
                 const expand = key === 'l' || key === 'ArrowRight';
                 const row = document.activeElement?.closest<HTMLElement>('.project');
+
                 if (row) {
                     w.projects[Number(row.dataset.index)].expanded = expand;
                     row.querySelector('button')?.focus();
+                } else if (document.activeElement?.closest('.manager') && w.activeProjects.length) {
+                    projectsExpanded = expand;
+                    manager.focus();
                 } else if (
                     items[index]?.closest('.following') ||
                     items[index]?.hasAttribute('aria-expanded')
                 ) {
-                    expanded = expand;
+                    followingExpanded = expand;
                     tree.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus();
                 }
                 break;
@@ -92,14 +103,14 @@
             {/if}
         </span>
     </button>
-    <button aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+    <button aria-expanded={followingExpanded} onclick={() => (followingExpanded = !followingExpanded)}>
         <Eye size={15} />
         <span>
             Following<small>{w.following.length} {w.following.length === 1 ? 'subject' : 'subjects'}</small>
         </span>
-        {expanded ? '▾' : '▸'}
+        {followingExpanded ? '▾' : '▸'}
     </button>
-    {#if expanded}
+    {#if followingExpanded}
         <div class="branches following">
             {#each w.following as subject}
                 <button title={subjects[subject]} onclick={() => w.showCollection('Browse', subject)}>
@@ -112,17 +123,33 @@
     {/if}
 
     <p>Projects</p>
-    <button aria-current={isActive('Manage projects')} onclick={() => w.showCollection('Manage projects')}>
-        <Folder size={15} fill="currentColor" />
-        <span>
-            Manage projects<small>
-                {w.activeProjects.length}
-                {w.activeProjects.length === 1 ? 'project' : 'projects'}
-            </small>
-        </span>
-    </button>
+    <div class="manager">
+        <button
+            bind:this={manager}
+            aria-current={isActive('Manage projects')}
+            onclick={() => w.showCollection('Manage projects')}
+        >
+            <Folder size={15} fill="currentColor" />
+            <span>
+                Manage projects<small>
+                    {w.activeProjects.length}
+                    {w.activeProjects.length === 1 ? 'project' : 'projects'}
+                </small>
+            </span>
+        </button>
+        {#if w.activeProjects.length}
+            <button
+                class="disclosure"
+                aria-expanded={projectsExpanded}
+                aria-label={projectsExpanded ? 'Collapse project list' : 'Expand project list'}
+                onclick={toggleProjects}
+            >
+                {projectsExpanded ? '▾' : '▸'}
+            </button>
+        {/if}
+    </div>
     <div class="branches">
-        {#each w.activeProjects as project}
+        {#each projectsExpanded ? w.activeProjects : [] as project}
             {const index = $derived(w.projects.indexOf(project))}
             <div class="project" data-index={index}>
                 <button
@@ -223,19 +250,25 @@
         stroke-width: 2.1;
     }
 
+    .manager,
     .project {
         position: relative;
     }
+    .manager > button:first-child,
     .project > button:first-child {
         padding-right: 2em;
     }
-    .project .disclosure {
+    .disclosure {
         position: absolute;
         right: 0;
         top: 0;
         width: max(26px, 2em);
         justify-content: center;
         padding-inline: 0;
+    }
+    .manager .disclosure {
+        justify-content: flex-end;
+        padding-right: 0.4em;
     }
     .project .disclosure::after,
     .project .disclosure::before {

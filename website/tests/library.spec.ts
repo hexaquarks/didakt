@@ -429,6 +429,33 @@ test('project picker protects existing members and filters the full library', as
     await expect(page.locator('.open-paper')).toHaveCount(2);
 });
 
+test('collapse the project list independently of the current view and nested projects', async ({ page }) => {
+    await start(page);
+    const tree = await openTree(page);
+    const manager = button(tree, /Manage projects/);
+    const project = button(tree, /Corvid cognition/);
+    const following = button(tree, /Following/);
+
+    await project.press('ArrowRight');
+    await expect(button(tree, 'Notebook')).toBeVisible();
+    await button(tree, 'Collapse project list').click();
+    await expect(project).toHaveCount(0);
+    await expect(manager).not.toHaveAttribute('aria-current', 'true');
+    await expect(following).toHaveAttribute('aria-expanded', 'true');
+
+    await expect(manager).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(button(tree, /Activity/)).toBeFocused();
+    await manager.press('l');
+    await expect(button(tree, 'Notebook')).toBeVisible();
+    await manager.press('h');
+    await button(tree, 'Expand project list').click();
+    await expect(button(tree, 'Notebook')).toBeVisible();
+
+    await manager.press('Enter');
+    await expect(page.locator('.simple-list')).toContainText('Corvid cognition');
+});
+
 test('open a project notebook, rename, archive and restore the project', async ({ page }) => {
     await start(page);
     const rail = await openTree(page);

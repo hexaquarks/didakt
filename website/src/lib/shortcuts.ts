@@ -97,7 +97,7 @@ export const shortcuts: ShortcutSection[] = [
                 name: 'Library tree',
                 bindings: [
                     ['↓/↑ or j/k', 'Move down or up the tree'],
-                    ['←/→ or h/l', 'Collapse or expand Following'],
+                    ['←/→ or h/l', 'Collapse or expand Following and projects'],
                     ['Enter', 'Open the selection or toggle Following']
                 ]
             },

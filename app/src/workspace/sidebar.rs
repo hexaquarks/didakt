@@ -28,6 +28,7 @@ use super::{
 
 const BROWSE_LABEL: &str = "Browse";
 const FOLLOWING_LABEL: &str = "Following";
+const MANAGE_PROJECTS_LABEL: &str = "Manage projects";
 const PROJECT_PAPERS_LABEL: &str = "Papers";
 const ROOT_ICON_COLUMN: usize = 1;
 const ROOT_TITLE_COLUMN: usize = 4;
@@ -234,6 +235,7 @@ pub(super) struct Sidebar {
     icons: SidebarIcons,
     selected: Entry,
     following_open: bool,
+    projects_collapsed: bool,
     expanded_projects: HashSet<ProjectId>,
     active_projects: Vec<ProjectEntry>,
     hits: RefCell<Vec<Hit>>,
@@ -249,6 +251,7 @@ pub(super) enum Action {
 pub(super) struct Origin {
     selected: Entry,
     following_open: bool,
+    projects_collapsed: bool,
     top: ListPosition,
 }
 
@@ -279,12 +282,14 @@ impl Sidebar {
         Origin {
             selected: self.selected,
             following_open: self.following_open,
+            projects_collapsed: self.projects_collapsed,
             top: self.scroll.borrow().position(),
         }
     }
 
     pub(super) fn restore(&mut self, origin: Origin, favorites: &[&'static str]) {
         self.following_open = origin.following_open;
+        self.projects_collapsed = origin.projects_collapsed;
         self.selected = origin.selected;
 
         let entries = self.entries(favorites);
@@ -296,6 +301,7 @@ impl Sidebar {
     pub(super) fn select_destination(&mut self, destination: Destination) {
         match destination {
             Destination::ProjectNotebook(id) | Destination::ProjectPapers(id) => {
+                self.projects_collapsed = false;
                 self.expanded_projects.insert(id);
             }
             Destination::Followed(_) => self.following_open = true,
@@ -340,6 +346,16 @@ impl Sidebar {
             KeyCode::Right | KeyCode::Char('l') if self.selected == Entry::Following => {
                 self.following_open = true;
             }
+            KeyCode::Left | KeyCode::Char('h')
+                if self.selected == Entry::Leaf(Destination::ManageProjects) =>
+            {
+                self.projects_collapsed = !self.active_projects.is_empty();
+            }
+            KeyCode::Right | KeyCode::Char('l')
+                if self.selected == Entry::Leaf(Destination::ManageProjects) =>
+            {
+                self.projects_collapsed = false;
+            }
             KeyCode::Left | KeyCode::Char('h') => {
                 if let Entry::Project(id)
                 | Entry::Leaf(
@@ -375,17 +391,21 @@ impl Sidebar {
             .find(|hit| hit.bounds.contains(point))?;
 
         self.scroll.get_mut().reveal_selection();
-        if let Entry::Project(id) = entry
-            && disclosure == Some(point)
-        {
-            self.selected = entry;
-            if !self.expanded_projects.remove(&id) {
-                self.expanded_projects.insert(id);
+        match entry {
+            Entry::Leaf(Destination::ManageProjects) if disclosure == Some(point) => {
+                self.selected = entry;
+                self.projects_collapsed = !self.projects_collapsed;
+                None
             }
-            return None;
+            Entry::Project(id) if disclosure == Some(point) => {
+                self.selected = entry;
+                if !self.expanded_projects.remove(&id) {
+                    self.expanded_projects.insert(id);
+                }
+                None
+            }
+            _ => self.activate(entry, favorites),
         }
-
-        self.activate(entry, favorites)
     }
 
     fn activate(&mut self, entry: Entry, favorites: &[&'static str]) -> Option<Action> {
@@ -616,12 +636,14 @@ impl Sidebar {
         }
 
         entries.push(Entry::Leaf(Destination::ManageProjects));
-        for project in &self.active_projects {
-            let id = project.id;
-            entries.push(Entry::Project(id));
-            if self.expanded_projects.contains(&id) {
-                entries.push(Entry::Leaf(Destination::ProjectPapers(id)));
-                entries.push(Entry::Leaf(Destination::ProjectNotebook(id)));
+        if !self.projects_collapsed {
+            for project in &self.active_projects {
+                let id = project.id;
+                entries.push(Entry::Project(id));
+                if self.expanded_projects.contains(&id) {
+                    entries.push(Entry::Leaf(Destination::ProjectPapers(id)));
+                    entries.push(Entry::Leaf(Destination::ProjectNotebook(id)));
+                }
             }
         }
 
@@ -684,12 +706,16 @@ impl Entry {
     }
 
     fn disclosure(self, sidebar: &Sidebar, width: usize) -> Option<&'static str> {
-        let following_min_width = ROOT_TITLE_COLUMN + FOLLOWING_LABEL.len() + DISCLOSURE_COLUMNS;
+        let fits = |label: &str| width >= ROOT_TITLE_COLUMN + label.len() + DISCLOSURE_COLUMNS;
         let project_guide_end = ROOT_TITLE_COLUMN + TREE_BRANCH_COLUMNS;
 
         let open = match self {
-            // Both rows remain toggle targets when there is only room for the label.
-            Self::Following if width >= following_min_width => sidebar.following_open,
+            Self::Following if fits(FOLLOWING_LABEL) => sidebar.following_open,
+            Self::Leaf(Destination::ManageProjects)
+                if !sidebar.active_projects.is_empty() && fits(MANAGE_PROJECTS_LABEL) =>
+            {
+                !sidebar.projects_collapsed
+            }
             Self::Project(id) if width > project_guide_end => {
                 sidebar.expanded_projects.contains(&id)
             }
@@ -774,7 +800,7 @@ impl Entry {
                 destination_lines(
                     width,
                     sidebar.icons.destination(Destination::ManageProjects),
-                    "Manage projects",
+                    MANAGE_PROJECTS_LABEL,
                     Some(&format!("{count} {unit}")),
                     secondary,
                 )
@@ -1361,6 +1387,88 @@ mod tests {
             sidebar.handle_key(KeyCode::Enter, FAVORITES),
             Some(Action::Navigate(Destination::Followed(code))) if code == FAVORITES[0]
         ));
+    }
+
+    #[test]
+    fn project_list_arrow_hides_children_without_navigating_or_losing_nested_expansion() {
+        let mut projects = Projects::default();
+        let id = projects.create("Survey").unwrap();
+        projects.create("Atlas").unwrap();
+
+        let mut sidebar = Sidebar::default();
+        sidebar.update_projects(&projects);
+        let notebook = Destination::ProjectNotebook(id);
+        sidebar.select_destination(notebook);
+
+        let manager = Entry::Leaf(Destination::ManageProjects);
+        let buffer = draw(&sidebar, 30, 34, FAVORITES);
+        let row = bounds(&sidebar, manager);
+        let arrow = find_symbol(&buffer, row, "▾");
+        assert_eq!(arrow.x, bounds(&sidebar, Entry::Following).right() - 1);
+        assert!(sidebar.click(arrow, FAVORITES).is_none());
+        assert!(sidebar.selected == manager);
+
+        let buffer = draw(&sidebar, 30, 34, FAVORITES);
+        assert_eq!(buffer[arrow].symbol(), "▸");
+        assert_eq!(
+            buffer[(row.x + ROOT_TITLE_COLUMN as u16, row.y + 1)].symbol(),
+            "2"
+        );
+        sidebar.handle_key(KeyCode::Down, FAVORITES);
+        assert!(sidebar.selected == Entry::Leaf(Destination::Activity));
+        sidebar.handle_key(KeyCode::Up, FAVORITES);
+        assert!(sidebar.selected == manager);
+
+        let subtitle = Position::new(arrow.x, arrow.y + 1);
+        for point in [Position::new(arrow.x - 1, arrow.y), subtitle] {
+            assert!(matches!(
+                sidebar.click(point, FAVORITES),
+                Some(Action::Navigate(Destination::ManageProjects))
+            ));
+        }
+        assert!(matches!(
+            sidebar.handle_key(KeyCode::Enter, FAVORITES),
+            Some(Action::Navigate(Destination::ManageProjects))
+        ));
+        assert!(sidebar.projects_collapsed);
+
+        assert!(sidebar.click(arrow, FAVORITES).is_none());
+        assert!(sidebar.entries(FAVORITES).contains(&Entry::Leaf(notebook)));
+    }
+
+    #[test]
+    fn project_list_keys_keep_the_header_reachable_when_scrolled_and_ignore_empty_lists() {
+        let mut sidebar = Sidebar::default();
+        sidebar.select_destination(Destination::ManageProjects);
+        let manager = Entry::Leaf(Destination::ManageProjects);
+        let buffer = draw(&sidebar, 30, 8, &[]);
+        let row = bounds(&sidebar, manager);
+        let edge = Position::new(row.right() - 1, row.y);
+        assert_eq!(buffer[edge].symbol(), " ");
+        assert!(matches!(
+            sidebar.click(edge, &[]),
+            Some(Action::Navigate(Destination::ManageProjects))
+        ));
+        sidebar.handle_key(KeyCode::Left, &[]);
+        assert!(!sidebar.projects_collapsed);
+
+        let mut projects = Projects::default();
+        let id = projects.create("Survey").unwrap();
+        sidebar.update_projects(&projects);
+        for (close, open) in [
+            (KeyCode::Left, KeyCode::Right),
+            (KeyCode::Char('h'), KeyCode::Char('l')),
+        ] {
+            sidebar.handle_key(close, &[]);
+            let buffer = draw(&sidebar, 30, 8, &[]);
+            let row = bounds(&sidebar, manager);
+            assert_eq!(buffer[(row.right() - 1, row.y)].symbol(), "▸");
+
+            sidebar.handle_key(open, &[]);
+            sidebar.handle_key(KeyCode::Down, &[]);
+            assert!(sidebar.selected == Entry::Project(id));
+            sidebar.handle_key(KeyCode::Up, &[]);
+        }
     }
 
     #[test]

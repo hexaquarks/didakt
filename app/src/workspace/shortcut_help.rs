@@ -83,7 +83,11 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Citations", "y / n / a", "Cite, notes or actions"),
     ("Citations", "e", "Open externally"),
     ("Library", "↑/↓ or j/k", "Move tree selection"),
-    ("Library", "←/→ or h/l", "Collapse or expand Following"),
+    (
+        "Library",
+        "←/→ or h/l",
+        "Collapse or expand Following and projects",
+    ),
     ("Library", "Enter", "Open selection or toggle Following"),
     ("Activity", "↑/↓, Enter", "Select and open an event"),
     (
