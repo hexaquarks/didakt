@@ -56,7 +56,7 @@
 <Guide
     chapters={matches}
     title="Keyboard shortcuts"
-    summary="These keys control the terminal app. The playground supports a smaller set."
+    summary="Didakt supports both keyboard and mouse navigation across its main workflows. The playground supports a subset of the terminal shortcuts."
 >
     <div class="search">
         <label>

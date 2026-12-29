@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
 </p>
 
-A terminal workspace for finding, reading and organizing research papers from multiple providers.
+A terminal workspace for finding, reading and organizing research papers from multiple providers. Didakt supports both keyboard and mouse navigation across its main workflows.
 
 <p align="center">
   <img src="docs/assets/didakt-demo.png" width="1000" alt="Didakt showing the reading queue, new editions, followed subjects and projects, three paper tabs, and a highlighted page of The Harness Effect beside a sample chat with PDF citations and an unsent question." />
