@@ -333,13 +333,39 @@ fn citation_rows_keep_the_year_at_the_right_and_selection_on_the_whole_entry() {
             for x in 0..width {
                 assert_eq!(cells[(x, 1)].symbol(), " ");
             }
-            assert_eq!(cells[(0, 5)].symbol(), "▌");
             assert_eq!(cells[(0, 6)].symbol(), "▌");
-            assert_eq!(cells[(2, 5)].bg, theme::SELECTION);
-            assert_ne!(cells[(2, 8)].bg, theme::SELECTION);
-            assert_eq!(cells[(width - 5, 6)].symbol(), "1");
-            assert_eq!(cells[(width - 2, 6)].symbol(), "0");
-            assert_eq!(cells[(width - 2, 6)].fg, theme::METADATA);
+            assert_eq!(cells[(0, 7)].symbol(), "▌");
+            assert_eq!(cells[(2, 6)].bg, theme::SELECTION);
+            assert_ne!(cells[(2, 9)].bg, theme::SELECTION);
+            assert_eq!(cells[(width - 5, 7)].symbol(), "1");
+            assert_eq!(cells[(width - 2, 7)].symbol(), "0");
+            assert_eq!(cells[(width - 2, 7)].fg, theme::METADATA);
+        }
+    }
+}
+
+#[test]
+fn loading_and_summary_share_the_row_after_the_filter_gap() {
+    for incoming in [false, true] {
+        let mut panel = Panel {
+            incoming,
+            ..Panel::default()
+        };
+        for (height, filter_row) in [(13, 1), (14, 2), (20, 2)] {
+            *panel.current_mut() = Results::default();
+            let loading = render_panel(&panel, 46, height);
+            panel.current_mut().append(page(), false);
+            let loaded = render_panel(&panel, 46, height);
+
+            for (frame, status) in [(loading, "Loading papers…"), (loaded, "18 indexed")] {
+                let lines: Vec<_> = frame.lines().collect();
+                assert!(lines[filter_row].contains("Available PDF"), "{frame}");
+                assert!(
+                    lines[filter_row + 1].trim_matches([' ', '"']).is_empty(),
+                    "{frame}"
+                );
+                assert!(lines[filter_row + 2].contains(status), "{frame}");
+            }
         }
     }
 }
@@ -633,9 +659,9 @@ fn series_heading_follows_scrolled_papers_and_leaves_load_more_reachable() {
         "Wetland atlas v2.40 — Seasonal changes in the alpine water table across five valleys during spring".into();
     let long = render_panel(&panel, 32, 18);
     let lines: Vec<_> = long.lines().collect();
-    assert!(lines[8].contains("Seasonal changes"), "{long}");
-    assert!(lines[9].contains('…'), "{long}");
-    assert!(lines[10].contains("v2.40   Readable"), "{long}");
+    assert!(lines[9].contains("Seasonal changes"), "{long}");
+    assert!(lines[10].contains('…'), "{long}");
+    assert!(lines[11].contains("v2.40   Readable"), "{long}");
 }
 
 #[test]

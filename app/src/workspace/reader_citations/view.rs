@@ -176,9 +176,12 @@ impl Panel {
             let separate_scope = paper_level
                 && usize::from(line.width) < "OpenAlex".len()
                 && usize::from(area.width) >= full_scope.len();
-            // Reserve the checkbox, optional scope, feedback and one result before spacing.
-            let required = 2 + u16::from(separate_scope) + details;
-            if area.height > required {
+
+            // Reserve the summary even while loading. In short panels keep the
+            // gap below the filter first so grouped results still fit.
+            let controls = 1 + u16::from(separate_scope);
+            let remaining = area.height.saturating_sub(controls);
+            if remaining >= details.max(1) + MIN_SERIES_HEIGHT + 2 {
                 take_line(area);
             }
 
@@ -187,6 +190,10 @@ impl Panel {
                 Span::raw("Available PDF"),
             ]);
             let mut bounds = take_line(area);
+            if remaining > details + 1 {
+                take_line(area);
+            }
+
             if let Some(provider) = self.current().provider {
                 let name = provider.name();
                 let inset = bounds.width.min(label.width() as u16 + 1);

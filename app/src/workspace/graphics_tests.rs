@@ -1372,7 +1372,14 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
         " w |⟷|   0 |⤢| "
     };
 
-    for width in [80, 121, 180] {
+    for (width, pages_visible) in [
+        (80, true),
+        (121, true),
+        (180, true),
+        (78, false),
+        (80, false),
+        (84, false),
+    ] {
         let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
         let rendered = terminal
             .draw(|frame| {
@@ -1382,7 +1389,7 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
                     super::reader::ReaderPresentation {
                         pane: frame.area(),
                         focused: true,
-                        pages_visible: true,
+                        pages_visible,
                         stacked_above_chat: false,
                     },
                     &workspace.dashboard,
@@ -1398,17 +1405,30 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
             .find(|&point| reader.toolbar_key(point) == Some(KeyCode::Char('i')))
             .unwrap();
         let row = info.y;
-        let margin = crate::theme::PANEL_PADDING;
-        assert_eq!(rendered.buffer[(1, row)].symbol(), "≡");
-        let first_icon = " ≡ Sections".chars().count() as u16 + margin + 1;
-        assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
-        assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
-        assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
-        assert_eq!(width - info.x - INFO_BUTTON_WIDTH, margin);
-
         let line: String = (0..width)
             .map(|x| rendered.buffer[(x, row)].symbol())
             .collect();
+        if pages_visible {
+            let margin = crate::theme::PANEL_PADDING;
+            let first_icon = " ≡ Sections".chars().count() as u16 + margin + 1;
+            assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
+            assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
+            assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
+            assert_eq!(width - info.x - INFO_BUTTON_WIDTH, margin);
+        } else {
+            for key in ['t', 'p', '/', 'h', 'c', '+'] {
+                assert!(
+                    rendered
+                        .area
+                        .positions()
+                        .any(|point| reader.toolbar_key(point) == Some(KeyCode::Char(key))),
+                    "{key} missing from {line}"
+                );
+            }
+            assert_eq!(line.contains('?'), width < 84, "{line}");
+        }
+        assert_eq!(rendered.buffer[(1, row)].symbol(), "≡");
+
         let (prefix, _) = line.split_once(fit_controls).unwrap();
         let start = prefix.chars().count() as u16;
 

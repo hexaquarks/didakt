@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{page_graphics::PageGraphics, theme};
 
+const SECTIONS_LABEL: &str = "Sections";
 const VIEWER_LABEL: &str = " Open in PDF viewer ↗ ";
 
 pub(in crate::workspace) enum ToolbarInput {
@@ -157,7 +158,7 @@ impl Reader {
             .buffer_mut()
             .set_style(area, Style::new().bg(theme::INSET));
         let drawer_open = self.pages.borrow().drawer.open;
-        let label = if area.width >= 46 { "Sections" } else { "" };
+        let label = if area.width >= 46 { SECTIONS_LABEL } else { "" };
         // Show the drawer state independently of keyboard focus.
         let icon = if drawer_open { "▸" } else { "≡" };
         let mut sections = Item::button(KeyCode::Char('t'), icon, label, true);
@@ -166,7 +167,7 @@ impl Reader {
             sections.line.spans[0].content = format!("{icon}{padding}").into();
         }
         let width = (sections.line.width() as u16).min(area.width);
-        let button = Rect { width, ..area };
+        let mut button = Rect { width, ..area };
         area.x += width;
         area.width -= width;
 
@@ -200,7 +201,6 @@ impl Reader {
             .iter()
             .map(|item| item.line.width() as u16)
             .sum::<u16>();
-        let history_start = area.x;
 
         let reserved = history_width + 1;
         let show_history = history_fits(area.width, reserved, feedback_width);
@@ -216,12 +216,18 @@ impl Reader {
         } else {
             area.right()
         };
-        let available = usize::from(controls_end - area.x);
+        let mut available = usize::from(controls_end - area.x);
         let (groups, following_action) = if let Some((query, status)) = search {
             (search_groups(query, status, available), KeyCode::Esc)
         } else {
-            let groups =
+            let (groups, icon_only) =
                 self.reading_groups(graphics, document.page_count(), pages_visible, available);
+            if icon_only {
+                sections.line.spans.truncate(1);
+                button.width = sections.line.width() as u16;
+                area.x -= width - button.width;
+                available = usize::from(controls_end - area.x);
+            }
             (groups, KeyCode::Char('/'))
         };
 
@@ -285,7 +291,7 @@ impl Reader {
 
         // Register history last so Enter still starts on the page or Find controls.
         if show_history {
-            let mut history_x = history_start + margin;
+            let mut history_x = button.right() + margin;
             for item in history {
                 let rect = Rect::new(history_x, area.y, item.line.width() as u16, 1);
                 self.draw_item(frame, rect, item, previous_focus);
@@ -364,7 +370,7 @@ impl Reader {
         count: usize,
         pages_visible: bool,
         available: usize,
-    ) -> Vec<Group> {
+    ) -> (Vec<Group>, bool) {
         // Reserve the widest values so repeated clicks stay on the same button.
         let digits = count.to_string().len();
         let (page, percent) = graphics.toolbar_values(self.position);
@@ -412,13 +418,26 @@ impl Reader {
         }
         groups.push(vec![Item::button(KeyCode::Char('/'), "/", "Find", true)]);
 
-        // Keep the reader's page counter stable as the highlight color changes.
-        if content_width(&groups) + groups.len() > available {
-            if let Some(index) = fit_index {
-                groups.remove(index);
-                groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
+        if content_width(&groups) + groups.len() <= available {
+            return (groups, false);
+        }
+
+        groups[0] = navigation("/");
+        if let Some(index) = fit_index {
+            groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
+
+            // Tighten the gaps first, then shorten Sections before dropping fit controls.
+            // Extra cells go to the first groups. Keep a gap after Fit page
+            // so the next cell cannot activate the highlighter.
+            let gaps_through_fit = index + 1;
+            let compact_width = content_width(&groups) + gaps_through_fit;
+            if compact_width <= available {
+                return (groups, false);
             }
-            groups[0] = navigation("/");
+            if compact_width <= available + SECTIONS_LABEL.len() {
+                return (groups, true);
+            }
+            groups.remove(index);
         }
 
         if content_width(&groups) + groups.len() > available {
@@ -444,7 +463,7 @@ impl Reader {
                 cap.content = key.to_owned().into();
             }
         }
-        groups
+        (groups, false)
     }
 
     fn zoom_controls(&self, graphics: &PageGraphics, percent: Option<u16>) -> Group {
