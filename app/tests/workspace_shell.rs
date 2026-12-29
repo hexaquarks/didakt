@@ -1483,6 +1483,42 @@ fn settings_directional_keys_stay_in_their_region_and_stop_at_the_edges() {
 }
 
 #[test]
+fn settings_content_stops_at_the_first_and_last_controls() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+        draw(&workspace, width, height);
+
+        for (key, label) in [
+            (KeyCode::Tab, "Input mode"),
+            (KeyCode::Char('k'), "Input mode"),
+            (KeyCode::Char('j'), "Auto-copy text"),
+            (KeyCode::Char('j'), "Open PDFs at"),
+            (KeyCode::Char('j'), "Chat level"),
+            (KeyCode::Left, "Chat level"),
+            (KeyCode::Char('j'), "Theme"),
+            (KeyCode::Right, "Theme"),
+            (KeyCode::Char('j'), "Theme"),
+            (KeyCode::BackTab, "General"),
+            (KeyCode::Down, "Paper provider"),
+            (KeyCode::Tab, "☑ OpenAlex"),
+            (KeyCode::Up, "☑ OpenAlex"),
+            (KeyCode::End, "☑ USGS"),
+            (KeyCode::Down, "☑ Show only papers"),
+            (KeyCode::Char('j'), "☑ Show only papers"),
+            (KeyCode::Up, "☑ USGS"),
+            (KeyCode::Home, "☑ OpenAlex"),
+        ] {
+            press(&mut workspace, key);
+            let screen = text(&draw(&workspace, width, height));
+            assert_eq!(screen.matches('❯').count(), 1, "{screen}");
+            let (_, focused) = screen.split_once('❯').unwrap();
+            assert!(focused.trim_start().starts_with(label), "{key:?}\n{screen}");
+        }
+    }
+}
+
+#[test]
 fn settings_keybindings_scroll_and_keep_search_local_across_tab() {
     let mut workspace = Workspace::default();
     prefix(&mut workspace, 's');
@@ -1496,6 +1532,11 @@ fn settings_keybindings_scroll_and_keep_search_local_across_tab() {
     let scrolled = text(&draw(&workspace, 144, 43));
     assert!(!scrolled.contains("Open Settings"));
     assert!(scrolled.contains("Paper provider"));
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("chat".into()));
+    assert!(text(&draw(&workspace, 144, 43)).contains("/ chat"));
+    press(&mut workspace, KeyCode::Esc);
 
     press(&mut workspace, KeyCode::Char('/'));
     for character in "hjkl".chars() {
