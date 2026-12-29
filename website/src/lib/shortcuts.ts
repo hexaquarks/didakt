@@ -1,4 +1,4 @@
-// Matches BINDINGS in src/workspace/shortcut_help.rs and the hints in keybindings.rs.
+// Matches BINDINGS in app/src/workspace/shortcut_help.rs and the hints in keybindings.rs.
 // Keep case and pane context distinct. A key can do different things in two panes.
 export interface ShortcutSection {
     id: string;

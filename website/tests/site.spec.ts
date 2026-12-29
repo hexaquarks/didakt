@@ -33,7 +33,7 @@ test('the static site uses the original wordmark and links to real local pages a
         const logo = page.locator('header .brand img');
         await expect(logo).toBeVisible();
         const image = await page.request.get(await logo.evaluate((element: HTMLImageElement) => element.src));
-        expect(await image.body()).toEqual(await readFile('../assets/didakt-dark.svg'));
+        expect(await image.body()).toEqual(await readFile('../docs/assets/didakt-dark.svg'));
         const links = await page
             .locator('a[href]')
             .evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
