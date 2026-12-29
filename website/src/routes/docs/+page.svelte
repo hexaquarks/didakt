@@ -1,11 +1,38 @@
 <script lang="ts">
-    import { Info, TriangleAlert, SquareTerminal } from '@lucide/svelte';
+    import { TriangleAlert, SquareTerminal } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
     import Command from '../../lib/components/Command.svelte';
     import { brew, cargo, download, type Example } from '../../lib/site';
 
+    const kitty = {
+        name: 'Kitty Unicode placeholders',
+        url: 'https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders'
+    };
+    const inlineImages = {
+        name: 'Inline images protocol',
+        url: 'https://iterm2.com/documentation-images.html'
+    };
+    const sixel = {
+        name: 'Sixel graphics format',
+        url: 'https://vt100.net/docs/vt3xx-gp/chapter14.html'
+    };
+
+    const terminals = [
+        { name: 'Ghostty', url: 'https://ghostty.org/', protocol: kitty },
+        { name: 'Kitty', url: 'https://sw.kovidgoyal.net/kitty/', version: '0.28.0', protocol: kitty },
+        { name: 'WezTerm', url: 'https://wezterm.org/', protocol: inlineImages },
+        { name: 'iTerm2', url: 'https://iterm2.com/', protocol: inlineImages },
+        {
+            name: 'Windows Terminal',
+            url: 'https://github.com/microsoft/terminal',
+            version: '1.22.10352.0',
+            protocol: sixel
+        }
+    ];
+
     const chapters = [
         { id: 'install', title: 'Installation' },
+        { id: 'terminal-compatibility', title: 'Terminal compatibility' },
         { id: 'browse', title: 'Find a paper' },
         { id: 'providers', title: 'Search providers' },
         { id: 'read', title: 'Read a PDF' },
@@ -49,10 +76,6 @@
         </p>
         <Command command={brew} />
         <p>Run <code>didakt</code> to open your library.</p>
-        <aside role="note">
-            <strong><Info size={17} /> Note</strong>
-            Without graphics support, Didakt automatically falls back to searchable PDF text.
-        </aside>
 
         <h3 id="source">Build with Cargo</h3>
         <p>
@@ -74,18 +97,49 @@
             Keep <code>mutool.exe</code> beside <code>didakt.exe</code>.
         </p>
 
-        <h3>Terminal graphics</h3>
-        <p>For PDF pages with figures, run Didakt directly in a supported terminal.</p>
-        <ul>
-            <li>Ghostty and kitty (≥ 0.28.0) use Kitty Unicode placeholders.</li>
-            <li>WezTerm and iTerm2 use the inline images protocol.</li>
-            <li>Windows Terminal (≥ 1.22.10352.0) uses Sixel.</li>
-        </ul>
-
         <h3>System requirements</h3>
         <p>
             For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew and the Windows ZIP include it. On
             Linux, Didakt uses D-Bus and needs a Secret Service provider to save API keys.
+        </p>
+    </section>
+
+    <section id="terminal-compatibility">
+        <h2>Terminal compatibility</h2>
+        <p>Didakt detects your terminal’s graphics support to display PDF pages, figures and thumbnails.</p>
+        <table aria-label="Terminal graphics support">
+            <thead>
+                <tr>
+                    <th scope="col">Terminal</th><th scope="col">Protocol</th><th scope="col">Support</th>
+                </tr>
+            </thead>
+            <tbody>
+                {#each terminals as terminal}
+                    <tr>
+                        <th scope="row">
+                            <a href={terminal.url} target="_blank" rel="noreferrer">{terminal.name}</a>
+                            {#if terminal.version}
+                                <span>≥ {terminal.version}</span>
+                            {/if}
+                        </th>
+                        <td>
+                            <a href={terminal.protocol.url} target="_blank" rel="noreferrer">
+                                {terminal.protocol.name}
+                            </a>
+                        </td>
+                        <td>Built-in</td>
+                    </tr>
+                {/each}
+                <tr>
+                    <th scope="row">No graphics support</th>
+                    <td>Plain text</td>
+                    <td>Fallback</td>
+                </tr>
+            </tbody>
+        </table>
+        <p>
+            Without graphics support, Didakt automatically falls back to searchable PDF text. Graphics support
+            may vary inside terminal multiplexers.
         </p>
     </section>
 
@@ -317,6 +371,56 @@
 </Guide>
 
 <style>
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-block: 22px;
+        font-size: 0.94em;
+        line-height: 1.45;
+    }
+
+    th,
+    td {
+        border: 1px solid var(--rule);
+        text-align: left;
+        padding: 12px clamp(8px, 1.2vw, 18px);
+    }
+
+    thead,
+    tbody tr:nth-child(even) {
+        background: var(--tint);
+    }
+
+    tbody th {
+        font-weight: 500;
+    }
+
+    th span {
+        display: inline-block;
+        font-size: 0.9em;
+        color: var(--secondary);
+    }
+
+    td:last-child {
+        white-space: nowrap;
+    }
+
+    @media (max-width: 520px) {
+        table {
+            font-size: 0.85em;
+            overflow-wrap: anywhere;
+        }
+
+        th,
+        td {
+            padding: 9px 6px;
+        }
+
+        th span {
+            display: block;
+        }
+    }
+
     .providers {
         display: grid;
         grid-template-columns: max-content 1fr;
