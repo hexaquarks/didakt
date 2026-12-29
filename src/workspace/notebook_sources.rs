@@ -59,13 +59,45 @@ impl SourceLink {
 
     pub(super) fn citation(&self, paper: &crate::paper::Paper) -> String {
         let label = crate::citation::short_label(paper);
+        let mut escaped = Self::escape_label(&label);
+        if let Some(page) = self.page {
+            escaped.push_str(&format!(", p. {page}"));
+        }
+        format!("[{escaped}]({})", self.destination())
+    }
+
+    pub(super) fn quote(
+        paper: &crate::paper::Paper,
+        first: usize,
+        last: usize,
+        passage: &str,
+    ) -> Option<String> {
+        let source = Self::new(paper.id.clone(), Some(NonZeroUsize::new(first)?))?;
+        let author = crate::citation::short_label(paper);
+        let pages = if first == last {
+            format!("PDF p. {first}")
+        } else {
+            format!("PDF pp. {first}–{last}")
+        };
+        let label = Self::escape_label(&format!("{author}, {}, {pages}", paper.id));
+        let mut quote = String::new();
+        for line in passage.lines() {
+            quote.push_str("> ");
+            quote.push_str(&Self::escape_markdown(line));
+            quote.push('\n');
+        }
+
+        quote.push_str(&format!("\n[{label}]({})", source.destination()));
+        Some(quote)
+    }
+
+    fn escape_label(label: &str) -> String {
+        Self::escape_markdown(&label.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    fn escape_markdown(text: &str) -> String {
         let mut escaped = String::new();
-        for character in label
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-        {
+        for character in text.chars() {
             if matches!(
                 character,
                 '\\' | '[' | ']' | '`' | '*' | '_' | '~' | '<' | '>' | '|'
@@ -75,10 +107,7 @@ impl SourceLink {
             escaped.push(character);
         }
 
-        if let Some(page) = self.page {
-            escaped.push_str(&format!(", p. {page}"));
-        }
-        format!("[{escaped}]({})", self.destination())
+        escaped
     }
 
     fn destination(&self) -> String {

@@ -120,13 +120,6 @@ pub(super) fn source_label(
     width: usize,
 ) -> Option<String> {
     let link = SourceLink::parse_destination(destination)?;
-    if let Some(paper) = paper
-        && link.paper_id() == &paper.id
-        && link.page().is_some()
-    {
-        return paper.label(&link, width);
-    }
-
     // Keep citation labels readable even when metadata contains Markdown punctuation.
     let mut label = String::new();
     for event in pulldown_cmark::Parser::new(markdown) {
@@ -134,6 +127,24 @@ pub(super) fn source_label(
             label.push_str(&text);
         }
     }
+
+    if let Some(paper) = paper
+        && link.paper_id() == &paper.id
+        && let Some(page) = link.page()
+    {
+        let fallback = paper.label(&link, width)?;
+
+        // Ordinary page links use the title. Quotes carry their own edition and page range.
+        let edition = format!(", {}, PDF ", paper.id);
+        let quoted_pages = label.rsplit_once(&edition).map(|(_, pages)| pages);
+        let quote = quoted_pages.is_some_and(|pages| {
+            pages == format!("p. {page}") || pages.starts_with(&format!("pp. {page}–"))
+        });
+        if !quote {
+            return Some(fallback);
+        }
+    }
+
     if label.trim().is_empty() {
         return Some(link.paper_id().to_string());
     }

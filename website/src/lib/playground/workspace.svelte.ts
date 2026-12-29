@@ -204,6 +204,7 @@ export class Workspace {
     // A jump to the current page must also return the reader to the top of that page.
     jump = $state(0);
     focusChange = $state(0);
+    noteAppendFocus?: number;
 
     focus(pane: Pane) {
         if (pane === 'tree') {
@@ -503,8 +504,12 @@ export class Workspace {
 
     appendNote(page: number, text = '') {
         const separator = this.reading.note && !this.reading.note.endsWith('\n') ? '\n' : '';
+        this.appendNoteBlock(separator + 'p. ' + page + ' — ' + text);
+    }
+
+    appendNoteBlock(block: string) {
         this.noteEdited[this.activeId] = Date.now();
-        this.reading.note += separator + 'p. ' + page + ' — ' + text;
+        this.reading.note += block;
         this.save(this.activeId);
         this.showSide('Notes');
         this.status = '';

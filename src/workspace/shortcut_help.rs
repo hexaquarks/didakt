@@ -175,6 +175,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "Enter",
         "Follow PDF link, focus toolbar or activate control",
     ),
+    ("Paper", "T", "Open selected text actions"),
     ("Paper", "h", "Highlight selected text"),
     ("Paper", "c", "Choose highlight color"),
     ("Paper", "u", "Remove highlight at selection"),

@@ -46,6 +46,13 @@
         }
 
         target.focus({ preventScroll: true });
+        if (target instanceof HTMLTextAreaElement && w.noteAppendFocus === w.focusChange) {
+            const end = target.value.length;
+            target.setSelectionRange(end, end);
+            target.scrollTop = target.scrollHeight;
+            w.noteAppendFocus = undefined;
+        }
+
         if (w.pane === 'main' && w.drawerOpen) {
             reader?.focusDrawer();
         }

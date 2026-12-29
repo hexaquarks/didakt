@@ -22,6 +22,7 @@ use super::{
         NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
         SETTINGS_KEY,
     },
+    notebook_sources::SourceLink,
     paper_side,
     queue::FilterControl,
     reader::ToolbarInput,
@@ -1431,6 +1432,24 @@ impl Workspace {
             }
             PassageAction::Copy => self.graphics.get_mut().copy_selection(),
             PassageAction::AddToNotes(passage) => self.add_passage_to_notes(&passage),
+            PassageAction::QuoteWithSource {
+                first,
+                last,
+                passage,
+            } => {
+                let Some((paper, document, position)) = self.active_document() else {
+                    return;
+                };
+                if !self.graphics.borrow().presents_document(document, position)
+                    || last > document.page_count()
+                {
+                    return;
+                }
+
+                if let Some(quote) = SourceLink::quote(paper, first, last, &passage) {
+                    self.add_passage_to_notes(&quote);
+                }
+            }
             PassageAction::Ask { source, passage } => {
                 if self.can_quote_passage() {
                     self.graphics.get_mut().clear_selection();
@@ -1643,6 +1662,14 @@ impl Workspace {
         if key.code == KeyCode::Esc && key.modifiers.is_empty() {
             graphics.clear_selection();
             return true;
+        }
+
+        if can_copy
+            && matches!(key.code, KeyCode::Char('T') | KeyCode::Menu)
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+        {
+            let chat_available = self.can_quote_passage();
+            return self.graphics.get_mut().open_selection_menu(chat_available);
         }
 
         if key.code == KeyCode::Char('t') && key.modifiers.is_empty() && can_copy {

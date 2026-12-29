@@ -18,7 +18,7 @@
     let exportNote = $state<HTMLAnchorElement>()!;
     let showPrompts = $state(false);
     const notePages = $derived.by(() => {
-        const matches = reading.note.matchAll(/\bp\.\s*(\d+)\b/gi);
+        const matches = reading.note.matchAll(/\bpp?\.\s*(\d+)\b/gi);
         const valid = Array.from(matches, (match) => Number(match[1])).filter(
             (page) => page > 0 && page <= w.paper.pages
         );
