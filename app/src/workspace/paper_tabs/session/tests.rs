@@ -402,3 +402,170 @@ fn original_page_survives_switching_tabs_before_the_hidden_reader_draws() {
     assert!(app.graphics.borrow().prefers_original());
     assert!(app.notes.visible);
 }
+
+#[test]
+fn session_restores_followed_papers_without_searching_and_respects_unfollowing() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let directory = root.join("library/workspace");
+    fs::create_dir_all(&directory).unwrap();
+    let favorites = directory.join("discover-favorites.json");
+    fs::write(
+        &favorites,
+        r#"{"stars":{},"following":{"astro-ph.GA":null}}"#,
+    )
+    .unwrap();
+
+    let subject = Destination::Followed("astro-ph.GA");
+    let mut app = launch(root);
+    app.apply_sidebar_action(sidebar::Action::Navigate(subject));
+    app.discovery.focus_papers();
+    quit(app);
+
+    let mut app = launch(root);
+    assert!(app.destination == subject);
+    assert!(app.discovery.paper_has_focus());
+    assert!(app.discovery.take_update().is_none());
+    quit(app);
+
+    fs::remove_file(favorites).unwrap();
+    let mut app = launch(root);
+    assert!(app.destination == Destination::Browse);
+    assert!(app.discovery.take_update().is_none());
+}
+
+#[test]
+fn session_restores_both_project_views_only_while_the_project_is_active() {
+    use crate::projects::ProjectCommand;
+    use crate::workspace::research::ResearchStore;
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let store = ResearchStore::new(root.join("library"));
+    let id = store
+        .apply_project(ProjectCommand::Create {
+            name: "Survey".into(),
+            papers: Vec::new(),
+        })
+        .unwrap()
+        .id;
+
+    let mut app = launch(root);
+    for destination in [
+        Destination::ProjectPapers(id),
+        Destination::ProjectNotebook(id),
+    ] {
+        app.apply_sidebar_action(sidebar::Action::Navigate(destination));
+        if destination == Destination::ProjectNotebook(id) {
+            wait_for(&mut app, |app| app.notebook.export_text().is_some());
+        }
+        quit(app);
+
+        app = launch(root);
+        assert!(app.destination == destination);
+    }
+
+    wait_for(&mut app, |app| app.notebook.export_text().is_some());
+    quit(app);
+    store.apply_project(ProjectCommand::Archive(id)).unwrap();
+    assert!(launch(root).destination == Destination::Saved);
+}
+
+#[test]
+fn session_reopens_the_detached_note_editor_from_the_library() {
+    use crate::workspace::EditorInputMode;
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let paper = cached(root, 1);
+    Library::new(root.join("library"))
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let mut app = launch(root);
+    app.show_all_notes();
+    app.edit_paper_note(paper.clone());
+    wait_for(&mut app, |app| app.all_notes.editor.editor_loaded());
+    let editor = &mut app.all_notes.editor;
+    assert!(editor.handle_paste("Detached note", EditorInputMode::Standard));
+    quit(app);
+
+    let mut app = launch(root);
+    assert!(app.all_notes.editing());
+    wait_for(&mut app, |app| app.all_notes.editor.editor_loaded());
+    let editor = &app.all_notes.editor;
+    assert_eq!(editor.draft_id(), Some(paper.id));
+    assert_eq!(editor.export_text().unwrap().text.trim(), "Detached note");
+}
+
+#[test]
+fn session_falls_back_to_a_newly_bookmarked_tab_when_the_active_record_disappears() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let library = Library::new(root.join("library"));
+    let first = cached(root, 1);
+    let second = cached(root, 2);
+    library
+        .save(second.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let mut app = launch(root);
+    app.open(first.clone());
+    wait_for(&mut app, |app| app.active_document().is_some());
+    app.open(second.clone());
+    wait_for(&mut app, |app| app.active_document().is_some());
+    quit(app);
+
+    library
+        .save(first.clone(), ReadingPosition::default())
+        .unwrap();
+    library.remove(&second.id).unwrap();
+    let mut app = launch(root);
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.tabs.order.len(), 1);
+    assert_eq!(app.active_document().unwrap().0.id, first.id);
+    assert!(app.tabs.order[0].save_id.is_some());
+}
+
+#[test]
+fn session_preserves_a_directory_at_the_checkpoint_path() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let path = root.join("library/workspace/session.json");
+    fs::create_dir_all(&path).unwrap();
+
+    let app = launch(root);
+    assert!(app.browse.is_some());
+    quit(app);
+    assert!(path.is_dir());
+}
+
+#[test]
+fn session_keeps_one_copy_of_a_repeated_tab_even_after_an_immediate_quit() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let mut app = launch(root);
+    let paper = cached(root, 1);
+    app.open(paper.clone());
+    app.save_session().unwrap();
+    drop(app);
+
+    let path = root.join("library/workspace/session.json");
+    let mut checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let tabs = checkpoint["tabs"].as_array_mut().unwrap();
+    tabs.push(tabs[0].clone());
+    let bytes = serde_json::to_vec(&checkpoint).unwrap();
+    fs::write(&path, &bytes).unwrap();
+
+    let app = Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+    assert!(app.session_pending());
+    app.save_session().unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    drop(app);
+
+    let mut app = launch(root);
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.tabs.order.len(), 1);
+    assert_eq!(app.active_document().unwrap().0.id, paper.id);
+}
