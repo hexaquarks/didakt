@@ -209,7 +209,8 @@
     }
 
     article :global(a:hover) {
-        text-decoration-thickness: 2px;
+        text-decoration: none;
+        color: var(--ink);
     }
 
     @media (max-width: 1100px) {

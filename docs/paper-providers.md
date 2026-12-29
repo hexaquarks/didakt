@@ -75,4 +75,4 @@ These are research questions from documentation review. No live failure is impli
 
 Before repeating a probe, check what changed in the relevant row. Record the date, query, sample size, failures, overlap and a public source link. Distinguish documentation review, live transfers and offline tests. Count a PDF only after it opens with readable body text. Respect service limits and stop on access restrictions.
 
-When adding a provider, update its row alongside the [provider list](../src/discovery.rs), [repository definitions](../src/discovery/repository.rs) and [subject mappings](../data/catalog/repositories.tsv). Keep the [taxonomy checks](../tools/taxonomy/README.md) in sync.
+When adding a provider, update its row alongside the [provider list](../app/src/discovery.rs), [repository definitions](../app/src/discovery/repository.rs) and [subject mappings](../data/catalog/repositories.tsv). Keep the [taxonomy checks](../tools/taxonomy/README.md) in sync.

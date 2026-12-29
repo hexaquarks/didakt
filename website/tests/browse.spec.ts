@@ -148,3 +148,67 @@ test('cancel returns to the old row and feed sort follows the applied search', a
     await search.press('Escape');
     await expect(search).toHaveValue('crow');
 });
+
+test('DOAJ includes sample papers for a mapped subject', async ({ page }) => {
+    await page.keyboard.press('u');
+    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await page.keyboard.press('Enter');
+    await expect(button(page, /u DOAJ/)).toBeVisible();
+
+    await button(page, 'Expand Agriculture & Biology').click();
+    await page.locator('[data-subject="bio.ASZ"] .subject-name').click();
+    await page.keyboard.press('Tab');
+    await expect(
+        page.locator('.open-paper:visible').filter({ hasText: 'food caching in urban crows' })
+    ).toHaveCount(5);
+});
+
+test('switching to DOAJ clears citation sorting and offers relevance only for searches', async ({ page }) => {
+    await page.keyboard.press('Enter');
+    await button(page, 's Newest').click();
+    await expect(button(page, 's Most cited')).toBeVisible();
+
+    await page.keyboard.press('u');
+    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await page.keyboard.press('Enter');
+    await expect(button(page, 's Newest')).toBeDisabled();
+
+    await page.keyboard.press('/');
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await search.fill('crow');
+    await search.press('Enter');
+    await expect(button(page, 's Best match')).toBeVisible();
+    await page.keyboard.press('s');
+    await expect(button(page, 's Newest')).toBeEnabled();
+    await page.keyboard.press('s');
+    await expect(button(page, 's Best match')).toBeVisible();
+});
+
+test('World Bank limits the subject tree to development', async ({ page }) => {
+    await page.keyboard.press('u');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('.providers button')).toHaveCount(11);
+    await button(dialog, 'World Bank').click();
+    await button(dialog, 'Enter Apply').click();
+    await expect(button(page, 'Expand Agriculture & Biology')).toHaveCount(0);
+    const filter = page.getByRole('textbox', { name: 'Filter subjects' });
+    await filter.fill('Development');
+    await page.locator('[data-subject="soc.DEV"] .subject-name').click();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.open-paper')).toHaveCount(5);
+});
+
+test('USGS keeps newest order and only returns mapped sample papers', async ({ page }) => {
+    const dialog = page.getByRole('dialog');
+    await page.keyboard.press('/');
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await search.fill('crow');
+    await search.press('Enter');
+    await page.keyboard.press('u');
+    await button(dialog, 'USGS').click();
+    await button(dialog, 'Enter Apply').click();
+    await expect(button(page, 's Newest')).toBeDisabled();
+    const results = page.locator('.open-paper');
+    await expect(results.filter({ hasText: 'food caching in urban crows' })).toHaveCount(5);
+    await expect(results.filter({ hasText: 'Jelbert' })).toHaveCount(0);
+});

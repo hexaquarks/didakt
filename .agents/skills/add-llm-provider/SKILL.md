@@ -11,7 +11,7 @@ Compare the provider's current API documentation with maintained clients such as
 Check the actual authentication, model discovery, streaming and structured output paths. Record which
 data leaves the device, which endpoint receives it, and what happens if the model disappears.
 
-Trace `src/assistant/provider_login.rs`, `provider_profile.rs`, `provider_settings.rs` and `provider_api.rs`
+Trace `app/src/assistant/provider_login.rs`, `provider_profile.rs`, `provider_settings.rs` and `provider_api.rs`
 before editing. Keep one owner for the registry, settings, picker and routing when providers land together.
 Agree on the exact shared base and isolate each adapter and its tests. Exercise existing Codex and Claude
 routes after adding a row. A positional navigation test can silently start selecting a different provider.
@@ -26,7 +26,7 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
 
 ### Local Ollama
 
-- Follow `src/assistant/ollama.rs`. Skip cloud login and API keys. Use numeric loopback on port 11434
+- Follow `app/src/assistant/ollama.rs`. Skip cloud login and API keys. Use numeric loopback on port 11434
   with proxies and redirects disabled. Check `/api/tags` and `/api/show` for installed completion models.
   Reject cloud selectors, remote metadata and embedding-only models. A local endpoint can expose cloud aliases.
 - Repeat the capability and locality check immediately before sending paper text. An alias can change
@@ -37,7 +37,7 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
 
 ### Hosted Gemini
 
-- Follow `src/assistant/provider_api/gemini.rs`. Offer a new key, a saved Keychain key or
+- Follow `app/src/assistant/provider_api/gemini.rs`. Offer a new key, a saved Keychain key or
   `GEMINI_API_KEY` inherited when Didakt starts. Send the key only in the sensitive `x-goog-api-key` header.
 - Bound pages and total bytes for `v1beta/models`. Follow `nextPageToken`, strip `models/`, and intersect
   `generateContent` results with supported structured text models. Media generators can advertise the
@@ -75,7 +75,7 @@ separate approval. If you cannot enforce the agreed limits, stop live testing an
 ## Run an authorized live question yourself
 
 1. Launch the actual candidate in a private headless terminal, such as a separate tmux socket.
-   Reuse the synthetic setup from `tests/pdf_terminal.py` and `tests/fixtures/pixel-smoke.pdf` with
+   Reuse the synthetic setup from `app/tests/pdf_terminal.py` and `app/tests/fixtures/pixel-smoke.pdf` with
    explicit temporary library and PDF paths, private clipboard shims and the real approved provider.
    Leave personal papers, drafts and running previews untouched.
 2. Select the intended account and model in Didakt. Before each send, verify the route and any

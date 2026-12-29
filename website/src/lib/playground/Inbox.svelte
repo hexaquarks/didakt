@@ -1,7 +1,7 @@
 <script lang="ts">
     import { Bell } from '@lucide/svelte';
     import { tick } from 'svelte';
-    import { fromProvider, type Paper } from './papers';
+    import type { Paper } from './papers';
     import { includesSubject } from './catalog';
     import { useWorkspace } from './workspace.svelte';
     import PaperPreview from './PaperPreview.svelte';
@@ -21,7 +21,6 @@
     const groups = $derived.by(() => {
         const groups = new Map<string, Paper[]>();
         for (const { paper, date } of w.arrivals) {
-            if (!fromProvider(paper, w.provider)) continue;
             if (subject && !includesSubject(subject, paper.subjects)) continue;
             if (w.unreadOnly && w.readIds.includes(paper.id)) continue;
             const papers = groups.get(date) ?? [];
@@ -108,7 +107,7 @@
                 if (paper) w.actionFor(paper.id);
                 break;
             case 'b':
-                if (paper) w.actionFor(paper.id, 'paper');
+                w.showCollection('Browse');
                 break;
             case 'y':
                 if (paper) w.actionFor(paper.id, 'cite');
@@ -250,6 +249,7 @@
         </div>
     </div>
     <div class="pane-footer">
+        <button onclick={() => key('b')}><kbd>b</kbd> Browse subjects</button>
         {#if selected}
             <button onclick={() => key('Enter')}>
                 <kbd>Enter</kbd>

@@ -203,8 +203,7 @@ svg {
 }
 
 .text-link:hover {
-    text-decoration: underline;
-    text-underline-offset: 4px;
+    color: var(--ink);
 }
 
 @media (max-width: 520px) {
