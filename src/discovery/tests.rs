@@ -124,6 +124,31 @@ fn switching_providers_cancels_the_previous_search_and_dispatches_only_to_the_ne
 }
 
 #[test]
+fn stopped_workers_report_the_failed_request_generation() {
+    let (arxiv, _) = arxiv::Client::capture_requests();
+    let (openalex, _) = openalex::Client::capture_requests();
+    let client = Client {
+        sources: std::cell::Cell::default(),
+        arxiv,
+        openalex: Some(openalex),
+    };
+
+    for (generation, route) in [(1, Route::Arxiv(None)), (2, Route::OpenAlex(None))] {
+        let request = Request {
+            generation,
+            query: Query::new(route, "botany"),
+        };
+
+        let failed = client.submit(request).unwrap_err();
+        assert_eq!(failed.generation, generation);
+        assert_eq!(
+            failed.result.unwrap_err(),
+            DiscoveryError::Unavailable("Discovery worker stopped".into())
+        );
+    }
+}
+
+#[test]
 fn disabling_a_provider_cancels_its_search_and_rejects_retries_before_dispatch() {
     let (arxiv, _) = arxiv::Client::capture_requests();
     let (openalex, mut updates) = openalex::Client::capture_requests();

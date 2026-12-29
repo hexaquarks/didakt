@@ -113,7 +113,7 @@ struct CachedPdfCheck {
 }
 
 pub(super) enum Action {
-    OpenPaper(Paper),
+    OpenPaper(Box<Paper>),
     OpenNotes,
     Import,
     Browse,
@@ -334,7 +334,10 @@ impl Dashboard {
             KeyCode::Char('i') => return Some(Action::Import),
             KeyCode::Char('r') => self.retry_load(),
             KeyCode::Enter if self.empty() => return Some(Action::Browse),
-            KeyCode::Enter => return self.openable_paper().cloned().map(Action::OpenPaper),
+            KeyCode::Enter => {
+                let paper = self.openable_paper()?.clone();
+                return Some(Action::OpenPaper(Box::new(paper)));
+            }
             _ => self.browser.handle_key(key),
         }
 

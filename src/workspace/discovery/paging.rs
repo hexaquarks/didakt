@@ -791,10 +791,13 @@ mod most_cited_tests {
             time::Date::from_ordinal_date(2026, 1).unwrap(),
         )
         .unwrap();
-        let mut browse = Discovery::default();
-        browse.feed = Feed::MostCited;
-        browse.pane = Pane::Papers;
-        browse.active_query = Some(query.clone());
+
+        let mut browse = Discovery {
+            feed: Feed::MostCited,
+            pane: Pane::Papers,
+            active_query: Some(query.clone()),
+            ..Discovery::default()
+        };
         browse.request(Some((Fetch::Initial, query)));
 
         let first = browse.take_update().unwrap().generation;

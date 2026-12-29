@@ -477,7 +477,7 @@ pub(super) enum PreparedPage {
         fallback: Buffer,
         id: NonZeroU32,
         uploaded: bool,
-        recovery: Option<UploadRecovery>,
+        recovery: Option<Box<UploadRecovery>>,
     },
     Herdr {
         image: HerdrPage,
@@ -617,7 +617,7 @@ impl PreparedPage {
                         area,
                         skip,
                         left,
-                        recovery.as_mut(),
+                        recovery.as_deref_mut(),
                         behind_dialog,
                         viewer_cache,
                     );
@@ -806,7 +806,7 @@ impl KittyTerminal {
             fallback,
             id,
             uploaded: false,
-            recovery,
+            recovery: recovery.map(Box::new),
         })
     }
 
@@ -1698,7 +1698,7 @@ mod tests {
         assert!(
             padded
                 .rows()
-                .last()
+                .next_back()
                 .unwrap()
                 .all(|pixel| *pixel == Rgb([255; 3]))
         );
