@@ -465,7 +465,7 @@
     </div>
     <div class="terminal-status">
         {#if w.prefix}
-            <span class="accent">Ctrl-x</span>
+            <span class="accent">Ctrl+x</span>
             <button onclick={() => prefixKey('n')}><kbd>n</kbd> Browse</button>
             <button onclick={() => prefixKey('a')}><kbd>a</kbd> Actions</button>
             <button onclick={() => prefixKey('?')}><kbd>?</kbd> Keys</button>
@@ -475,7 +475,7 @@
                 {w.treeHidden ? 'Show' : 'Hide'} tree
             </button>
             <span class="feedback" role="status">{w.status}</span>
-            <button class="prefix" onclick={startPrefix}><kbd>Ctrl-x</kbd> Prefix</button>
+            <button class="prefix" onclick={startPrefix}><kbd>Ctrl+x</kbd> Prefix</button>
             <button class="settings" onclick={() => (w.dialog = 'settings')}>
                 <kbd>prefix s</kbd> Settings
             </button>

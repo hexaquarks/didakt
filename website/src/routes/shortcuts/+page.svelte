@@ -74,7 +74,7 @@
             {/if}
         </label>
         <div class="meta">
-            <span>The default <kbd>prefix</kbd> is <kbd>Ctrl-x</kbd>. Press it before the next key.</span>
+            <span>The default <kbd>prefix</kbd> is <kbd>Ctrl+x</kbd>. Press it before the next key.</span>
             <span role="status">{count} {count === 1 ? 'shortcut' : 'shortcuts'}</span>
         </div>
     </div>
