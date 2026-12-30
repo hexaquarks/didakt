@@ -55,43 +55,25 @@ https://github.com/user-attachments/assets/da90c47b-781a-4a9c-9338-b08377b881bf
 
 ## Install
 
-### Homebrew (macOS and Linux)
+**Homebrew (macOS and Linux)**
 
 ```sh
 brew install hexaquarks/tap/didakt
-didakt
 ```
 
-### Release binaries
-
-[Download the archive for your system](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0).
-
-- **macOS and Linux** — Choose `aarch64` for Apple silicon or ARM64, or `x86_64` for Intel or AMD.
-  Run `./didakt` from the extracted folder.
-- **Windows x64** — Extract the entire `didakt-x86_64-pc-windows-msvc.zip`.
-  Open PowerShell in the extracted folder and run `.\didakt.exe`.
-  Windows Smart App Control may block the unsigned executable.
-
-Linux archives require glibc 2.35 or later on `x86_64` and 2.39 or later on ARM64.
-For older versions, [build with Cargo](#build-with-cargo).
-
-If Linux reports missing libraries, install the D-Bus runtime (`libdbus-1-3` on Debian and Ubuntu)
-for `libdbus-1.so.3`, or the OpenSSL 3 runtime for `libssl.so.3` or `libcrypto.so.3` (ARM64 only).
-
-### Build with Cargo
-
-If you don’t have Rust and Cargo, install them with [rustup](https://rustup.rs/).
-
-Install and run the release.
+**Cargo** (included with [Rust](https://rustup.rs/))
 
 ```sh
 cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
-didakt
 ```
+
+Run `didakt` after installation.
+
+**Prebuilt releases** — [Download for macOS, Linux or Windows x64](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0).
 
 ### Run from source
 
-Use [Git](https://git-scm.com/install) and [Cargo](#build-with-cargo) to run the latest code on `main`.
+Use [Git](https://git-scm.com/install) and Cargo to try the latest changes on `main`.
 
 ```sh
 git clone https://github.com/hexaquarks/didakt.git
@@ -101,25 +83,7 @@ cargo run --locked
 
 To install from this checkout, run `cargo install --locked --path .`.
 
-### If a Cargo build reports missing tools or libraries
-
-- **macOS** — If the compiler or linker is missing, run `xcode-select --install` to get the Command Line Tools.
-- **Linux** — Use your package manager for missing C build tools, `pkg-config` or development headers
-  for D-Bus and OpenSSL. On Debian or Ubuntu, run
-  `sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev`.
-- **Windows** — If the MSVC tools are missing, select **Desktop development with C++** in
-  [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc).
-
-### PDF tools
-
-Homebrew installs MuPDF’s `mutool` with Didakt. Keep the Windows ZIP’s `mutool.exe` beside `didakt.exe`.
-
-For Cargo builds, source runs and macOS or Linux archives, run `mutool -v`. Install it only if missing.
-
-- **macOS or Linux with Homebrew** — Run `brew install mupdf-tools`.
-- **Debian or Ubuntu** — Run `sudo apt install mupdf-tools`.
-  For internal PDF links on Ubuntu 24.04, use the Homebrew version.
-- **Windows** — Copy `mutool.exe` from Didakt’s Windows ZIP to a folder already on your `PATH`.
+See the [installation guide](https://didakt.vercel.app/docs/#install) for platform requirements and PDF tools.
 
 ## Terminal compatibility
 
