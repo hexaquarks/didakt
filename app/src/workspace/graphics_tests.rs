@@ -4322,6 +4322,31 @@ fn reader_sidebar_reclaims_the_split_and_restores_the_focused_tool() {
 }
 
 #[test]
+fn reader_sidebar_opener_mirrors_the_thumbnail_control() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('p'));
+    workspace.toggle_reader_sidebar();
+    wait_for_pdf(&mut workspace);
+
+    let opener = reader_symbol(&workspace, "«");
+    assert_eq!(opener.x, workspace.reader_pane.get().right() - 1);
+    assert_eq!(opener.y, reader_symbol(&workspace, "»").y);
+    mouse(
+        &mut workspace,
+        opener,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+
+    assert!(workspace.focus.get() == super::Focus::Assistant);
+    let restored = wait_for_pdf(&mut workspace);
+    assert!(restored.contains("Hide sidebar"));
+    assert!(!restored.contains('«'));
+    assert!(restored.contains('»'));
+}
+
+#[test]
 fn reader_sidebar_toggle_follows_the_visible_pane_in_a_short_terminal() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);

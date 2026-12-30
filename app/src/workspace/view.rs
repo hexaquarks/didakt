@@ -563,6 +563,15 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.pdf_loading,
         );
         workspace.draw_pages(frame, reader);
+        if let Some(opener) = workspace.sidebar_opener(layout) {
+            frame.buffer_mut()[opener]
+                .set_symbol("«")
+                .set_fg(theme::ACCENT);
+            if allow_hover {
+                hover.paint(frame, Rect::new(opener.x, opener.y, 1, 1));
+            }
+        }
+
         if allow_hover {
             reader.hover_actions(frame, &hover);
         }

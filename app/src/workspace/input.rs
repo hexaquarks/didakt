@@ -1245,6 +1245,11 @@ impl Workspace {
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && screen.contains(point);
 
+        if clicked && self.sidebar_opener(&layout) == Some(point) {
+            self.toggle_reader_sidebar();
+            return true;
+        }
+
         if clicked && let Some(key) = self.invitations.get_mut().at(point) {
             self.focus_pane(Focus::Content);
             if self.invitation_key(key) {

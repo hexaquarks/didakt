@@ -461,8 +461,15 @@ test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ 
     await expect(sidebar).toBeVisible();
     await expect(sidebar.locator('textarea')).toBeFocused();
 
+    const opener = button(page, 'Open reader sidebar');
+    await expect(opener).toBeHidden();
     await prefix(page, '0');
     await expect(sidebar).toBeHidden();
+    await opener.click();
+    await expect(opener).toBeHidden();
+    await expect(sidebar.locator('textarea')).toBeFocused();
+
+    await button(page, 'Hide sidebar').click();
     await button(page, 'Show sidebar').click();
     await expect(sidebar.locator('textarea')).toBeFocused();
 });

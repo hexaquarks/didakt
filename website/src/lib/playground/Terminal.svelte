@@ -476,7 +476,7 @@
         >
             {#if reading}
                 {#key w.activeId}
-                    <Reader bind:this={reader} />
+                    <Reader bind:this={reader} {sidebarShown} />
                 {/key}
             {:else}
                 {#key w.collectionVisit}
