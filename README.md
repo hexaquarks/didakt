@@ -20,6 +20,13 @@ A terminal workspace for finding, reading and organizing research papers from mu
   <img src="docs/assets/didakt-demo.png" width="1000" alt="Didakt showing black hole images from the M87 paper alongside an AI Chat explanation of Figure 4 with page citations." />
 </p>
 
+<details>
+<summary>Watch a 30-second demo</summary>
+
+https://github.com/user-attachments/assets/da90c47b-781a-4a9c-9338-b08377b881bf
+
+</details>
+
 ## Features
 
 - Search millions of papers from 10 providers across 26 research fields and 250 subfields.
