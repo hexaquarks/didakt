@@ -55,7 +55,7 @@ impl Workspace {
                 if let Some((key, hint, label)) = notes.editor.save_action() {
                     footer.shortcut(
                         StatusCommand::Prefix(key),
-                        &self.editor_settings.prefix_key.expand(hint),
+                        &self.active_prefix().expand(hint),
                         label,
                     );
                 }
@@ -65,16 +65,13 @@ impl Workspace {
                 if notes.editor.link_paper().is_some() {
                     footer.push(
                         theme::shortcuts(&[(
-                            &self.editor_settings.prefix_key.expand("prefix+i"),
+                            &self.active_prefix().expand("prefix+i"),
                             "Insert source",
                         )]),
                         Some(StatusCommand::Prefix('i')),
                     );
                     footer.push(
-                        theme::shortcuts(&[(
-                            &self.editor_settings.prefix_key.expand("prefix+g"),
-                            "Sources",
-                        )]),
+                        theme::shortcuts(&[(&self.active_prefix().expand("prefix+g"), "Sources")]),
                         Some(StatusCommand::Prefix('g')),
                     );
                 }

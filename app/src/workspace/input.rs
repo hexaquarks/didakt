@@ -19,8 +19,8 @@ use super::{
     confirmation::{Confirmation, ConfirmedAction, DialogAction},
     keybindings::{
         ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, EXPORT_KEY, INSERT_SOURCE_KEY, KEYBINDINGS_KEY,
-        NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
-        SETTINGS_KEY,
+        NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, PrefixKey,
+        REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     notebook_sources::SourceLink,
     paper_side,
@@ -249,21 +249,31 @@ impl Workspace {
             && self.active_document().is_some()
     }
 
-    fn editing_plain_key(&self, key: KeyEvent) -> bool {
-        if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
-            || matches!(key.code, KeyCode::F(_))
-        {
-            return false;
+    pub(super) fn active_prefix(&self) -> PrefixKey {
+        let prefix = self.editor_settings.prefix_key;
+        if prefix == prefix.while_typing() {
+            return prefix;
         }
 
-        self.library_field_has_focus()
+        let in_field = self.library_field_has_focus()
             || self.queue_search_focused()
             || self.editing_pdf_search()
             || self.editing_sections()
             || (self.discovery_has_focus() && self.discovery.editing_input())
-            || (self.paper_side_has_focus() && !self.showing_citations())
-            || (self.notes_focused() && self.all_notes.typing())
-            || (self.notebook_screen() && self.notebook.is_editing())
+            || (self.notes_focused() && self.all_notes.typing() && !self.all_notes.editing())
+            || (self.paper_side_has_focus() && !self.notes.visible && !self.showing_citations());
+        let in_editor = (self.paper_side_has_focus() && self.notes.visible)
+            || (self.notes_focused() && self.all_notes.editing())
+            || (self.focus.get() == Focus::Content
+                && self.notebook_screen()
+                && self.notebook.is_editing());
+        let typing = self.editor_input_mode() == super::EditorInputMode::Standard
+            || self.vim_insert_cursor();
+        if in_field || (in_editor && typing) {
+            return prefix.while_typing();
+        }
+
+        prefix
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
@@ -345,8 +355,8 @@ impl Workspace {
 
         // A chosen prefix wins over a direct shortcut, including Quit. Leave
         // ordinary keystrokes with the active editor or search field.
-        if !self.overlay_open() && (self.prefix.armed || !self.editing_plain_key(key)) {
-            match self.prefix.handle(key, self.editor_settings.prefix_key) {
+        if !self.overlay_open() {
+            match self.prefix.handle(key, self.active_prefix()) {
                 PrefixInput::Pending => return ControlFlow::Continue(()),
                 PrefixInput::Action(KeyCode::Char('q')) => return self.request_quit(),
                 PrefixInput::Action(KeyCode::Char(command)) => {
@@ -393,20 +403,15 @@ impl Workspace {
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
-            let editing =
-                help.searching() && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
-            if self.prefix.armed || (!editing && key.code != KeyCode::Esc) {
-                match self.prefix.handle(key, self.editor_settings.prefix_key) {
-                    PrefixInput::Action(KeyCode::Char('/')) => {
-                        self.shortcuts = None;
-                        self.open_workspace_actions();
-                        return ControlFlow::Continue(());
-                    }
-                    PrefixInput::Pending | PrefixInput::Action(_) => {
-                        return ControlFlow::Continue(());
-                    }
-                    PrefixInput::Pass => {}
+            // Keep the help dialog's own search, scrolling and dismissal keys.
+            match self.prefix.handle(key, help.prefix_key.while_typing()) {
+                PrefixInput::Action(KeyCode::Char('/')) => {
+                    self.shortcuts = None;
+                    self.open_workspace_actions();
+                    return ControlFlow::Continue(());
                 }
+                PrefixInput::Pending | PrefixInput::Action(_) => return ControlFlow::Continue(()),
+                PrefixInput::Pass => {}
             }
             if help.handle(Event::Key(key), self.screen.get()) {
                 self.shortcuts = None;
@@ -2103,7 +2108,8 @@ impl Workspace {
         };
         dialog.auto_copy = self.editor_settings.auto_copy;
         dialog.selection.prefix_key = self.editor_settings.prefix_key;
-        if super::cite::requested(&event, dialog.cite.get()) {
+        let prefix = matches!(&event, Event::Key(key) if dialog.selection.prefix_key.matches(*key));
+        if !prefix && super::cite::requested(&event, dialog.cite.get()) {
             dialog.cancel_drag();
             let paper = dialog.paper.clone();
             self.open_citation(&paper);

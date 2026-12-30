@@ -6030,3 +6030,32 @@ fn all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure
     assert!(screen(&workspace).contains("VIM VISUAL"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
 }
+
+#[test]
+fn space_prefix_preserves_note_text_and_keyboard_recovery() {
+    let profile = Profile::new();
+    let settings = profile.library_dir().join("workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"prefix_key":"Space"}"#).unwrap();
+    let path = profile.notes_path(1);
+    fs::write(&path, "Original").unwrap();
+
+    let mut local = profile.workspace();
+    let mut other = profile.workspace();
+    for window in [&mut local, &mut other] {
+        open(window, profile.paper(1));
+        press(window, KeyCode::Char(' '));
+        press(window, KeyCode::Char('m'));
+    }
+    other.handle_paste("External ".into());
+    other.finish_notes().unwrap();
+
+    type_text(&mut local, "Are you ");
+    wait_for_text(&mut local, "Keep a copy");
+    let frame = screen(&local);
+    assert!(frame.contains("Ctrl+x y"), "{frame}");
+    assert!(frame.contains("Are you Original"), "{frame}");
+    prefix(&mut local, 'y');
+    assert!(screen(&local).contains("Draft kept in All notes"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "External Original");
+}

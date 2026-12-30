@@ -105,7 +105,8 @@ impl Selection {
     }
 
     pub(in crate::workspace) fn arm_prefix(&mut self, key: KeyEvent) -> bool {
-        if self.prefix || key.code == KeyCode::Esc || !self.prefix_key.matches(key) {
+        let dismiss = key.code == KeyCode::Esc && key.modifiers.is_empty();
+        if self.prefix || dismiss || !self.prefix_key.matches(key) {
             return false;
         }
 

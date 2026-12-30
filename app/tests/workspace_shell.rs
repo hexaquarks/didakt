@@ -3740,3 +3740,20 @@ fn space_prefix_leaves_spaces_in_chat_and_help_search() {
     let chat = text(&draw(&workspace, 144, 43));
     assert!(chat.contains("a question with spaces"), "{chat}");
 }
+
+#[test]
+fn slash_prefix_leaves_help_search_available() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let settings = library.join("workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"prefix_key":"/"}"#).unwrap();
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    for ch in "/?/resize pane".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    let help = text(&draw(&workspace, 144, 43));
+    assert!(help.contains("resize pane"), "{help}");
+    assert!(help.contains("/ H/J/K/L"));
+    assert!(!help.contains("Open Settings"));
+}

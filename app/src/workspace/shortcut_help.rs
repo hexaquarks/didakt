@@ -478,8 +478,28 @@ impl ShortcutHelp {
         let mut lines = Vec::new();
         let mut previous_group = "";
 
+        let prefix = self.prefix_key.label();
         for &(group, shortcut, label) in BINDINGS {
-            let keys = self.prefix_key.expand(shortcut);
+            let shortcut = match (shortcut, prefix.as_str()) {
+                ("prefix+q / Ctrl+Q", "Ctrl+q") => "prefix+q",
+                ("prefix+n / Ctrl+D", "Ctrl+d") => "prefix+n",
+                _ => shortcut,
+            };
+            let label = match (shortcut, prefix.as_str()) {
+                ("prefix+q / Ctrl+Q", "q") => "Quit (Ctrl+C in tree/PDF)",
+                ("prefix+q / Ctrl+Q", "Ctrl+c") => "Quit (q in tree/PDF)",
+                _ => label,
+            };
+            let binding = match group {
+                "Chat"
+                | "Paper notes"
+                | "Notes and Notebook"
+                | "Notes and Notebook (editing)"
+                | "All notes (editing)"
+                | "Notebook (editing)" => self.prefix_key.while_typing(),
+                _ => self.prefix_key,
+            };
+            let keys = binding.expand(shortcut);
             if !query.is_empty() {
                 let alias = if shortcut == "prefix+?" { "help" } else { "" };
                 let searchable = format!("{group} {shortcut} {keys} {label} {alias}")

@@ -1241,10 +1241,7 @@ fn workspace_feedback(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 
     if workspace.notebook.appended.is_some() {
-        let notebook_hint = workspace
-            .editor_settings
-            .prefix_key
-            .expand(OPEN_NOTEBOOK_HINT);
+        let notebook_hint = workspace.active_prefix().expand(OPEN_NOTEBOOK_HINT);
         footer.shortcut(
             StatusCommand::OpenNotebook,
             if workspace.direct_notebook_shortcut() {
@@ -1305,8 +1302,7 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let side = if pdf.is_empty() && !workspace.showing_citations() {
         // Give the standalone editor's navigation and save status priority over padding.
         let status = editor_save_width(workspace).max("Saved".len());
-        let minimum =
-            (editor_navigation_width(workspace.editor_settings.prefix_key) + status) as u16;
+        let minimum = (editor_navigation_width(workspace.active_prefix()) + status) as u16;
         let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
         editor.inner(Margin::new(inset, 0))
     } else {
@@ -1563,7 +1559,7 @@ fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
 }
 
 fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: bool) {
-    let prefix = workspace.editor_settings.prefix_key;
+    let prefix = workspace.active_prefix();
     let chat = prefix.expand("prefix+1");
     let explain = prefix.expand("prefix+e");
     let suggestions = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
@@ -1859,7 +1855,7 @@ impl GlobalStatus {
         let indicator_width = indicator.as_ref().map_or(0, Span::width);
         let width = width - indicator_width;
 
-        let prefix = workspace.editor_settings.prefix_key.label();
+        let prefix = workspace.active_prefix().label();
         let tree_key = format!("{prefix} t");
         let tree_label = if layout.tree.is_empty() {
             "Show tree"

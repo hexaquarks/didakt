@@ -159,6 +159,20 @@ impl PrefixKey {
         Some(Self::record(KeyEvent::new(code, modifiers)))
     }
 
+    // Printable keys and editing controls belong to the field while typing.
+    pub(super) fn while_typing(self) -> Self {
+        let plain = self.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        if plain
+            && !matches!(
+                self.code,
+                KeyCode::F(_) | KeyCode::Media(_) | KeyCode::Modifier(_)
+            )
+        {
+            return Self::default();
+        }
+        self
+    }
+
     pub(super) fn matches(self, event: KeyEvent) -> bool {
         self == Self::record(event)
     }
