@@ -84,15 +84,19 @@
             <li>
                 <strong>macOS and Linux</strong> — Choose <code>aarch64</code> for Apple silicon or ARM64, or
                 <code>x86_64</code>
-                for Intel or AMD. Extract the archive and run <code>./didakt</code>.
+                for Intel or AMD. Run <code>./didakt</code> from the extracted folder.
             </li>
             <li>
                 <strong>Windows x64</strong> — Extract the entire
                 <code>didakt-x86_64-pc-windows-msvc.zip</code>
-                into a fresh folder and run <code>.\didakt.exe</code> in PowerShell. Windows Smart App Control may
-                block the unsigned executable.
+                into a fresh folder. Open PowerShell there and run <code>.\didakt.exe</code>. Windows Smart
+                App Control may block the unsigned executable.
             </li>
         </ul>
+        <p>
+            Linux archives require glibc 2.35 or later on <code>x86_64</code> and 2.39 or later on ARM64. For
+            older versions, <a href="#source">build with Cargo</a>.
+        </p>
         <p>
             If Linux reports missing libraries, install the D-Bus runtime (<code>libdbus-1-3</code> on Debian
             and Ubuntu) for <code>libdbus-1.so.3</code>, or the OpenSSL 3 runtime for <code>libssl.so.3</code>
@@ -142,15 +146,28 @@
 
         <h3 id="pdf-tools">PDF tools</h3>
         <p>
-            Homebrew includes MuPDF’s <code>mutool</code>. Keep the Windows ZIP’s <code>mutool.exe</code>
+            Homebrew installs MuPDF’s <code>mutool</code> with Didakt. Keep the Windows ZIP’s
+            <code>mutool.exe</code>
             beside <code>didakt.exe</code>.
         </p>
         <p>
-            For Cargo builds, source runs and macOS or Linux archives, check <code>mutool -v</code>. If it’s
-            missing, install MuPDF tools with <code>brew install mupdf-tools</code> on macOS or
-            <code>sudo apt install mupdf-tools</code> on Debian or Ubuntu.
+            For Cargo builds, source runs and macOS or Linux archives, run <code>mutool -v</code>. Install it
+            only if missing.
         </p>
-        <p>On Windows, MuPDF may need the Microsoft Visual C++ x64 Redistributable.</p>
+        <ul>
+            <li>
+                <strong>macOS or Linux with Homebrew</strong> — Run <code>brew install mupdf-tools</code>.
+            </li>
+            <li>
+                <strong>Debian or Ubuntu</strong> — Run <code>sudo apt install mupdf-tools</code>. For
+                internal PDF links on Ubuntu 24.04, use the Homebrew version.
+            </li>
+            <li>
+                <strong>Windows</strong> — Copy <code>mutool.exe</code> from Didakt’s Windows ZIP to a folder
+                already on your <code>PATH</code>. MuPDF may need the Microsoft Visual C++ x64
+                Redistributable.
+            </li>
+        </ul>
     </section>
 
     <section id="terminal-compatibility">

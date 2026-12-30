@@ -67,9 +67,13 @@ didakt
 [Download the archive for your system](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0).
 
 - **macOS and Linux** — Choose `aarch64` for Apple silicon or ARM64, or `x86_64` for Intel or AMD.
-  Extract the archive and run `./didakt`.
-- **Windows x64** — Extract the entire `didakt-x86_64-pc-windows-msvc.zip` and run `.\didakt.exe` in PowerShell.
+  Run `./didakt` from the extracted folder.
+- **Windows x64** — Extract the entire `didakt-x86_64-pc-windows-msvc.zip`.
+  Open PowerShell in the extracted folder and run `.\didakt.exe`.
   Windows Smart App Control may block the unsigned executable.
+
+Linux archives require glibc 2.35 or later on `x86_64` and 2.39 or later on ARM64.
+For older versions, [build with Cargo](#build-with-cargo).
 
 If Linux reports missing libraries, install the D-Bus runtime (`libdbus-1-3` on Debian and Ubuntu)
 for `libdbus-1.so.3`, or the OpenSSL 3 runtime for `libssl.so.3` or `libcrypto.so.3` (ARM64 only).
@@ -108,11 +112,14 @@ To install from this checkout, run `cargo install --locked --path .`.
 
 ### PDF tools
 
-Homebrew includes MuPDF’s `mutool`. Keep the Windows ZIP’s `mutool.exe` beside `didakt.exe`.
+Homebrew installs MuPDF’s `mutool` with Didakt. Keep the Windows ZIP’s `mutool.exe` beside `didakt.exe`.
 
-For Cargo builds, source runs and macOS or Linux archives, check `mutool -v`.
-If it’s missing, install MuPDF tools with `brew install mupdf-tools` on macOS or
-`sudo apt install mupdf-tools` on Debian or Ubuntu.
+For Cargo builds, source runs and macOS or Linux archives, run `mutool -v`. Install it only if missing.
+
+- **macOS or Linux with Homebrew** — Run `brew install mupdf-tools`.
+- **Debian or Ubuntu** — Run `sudo apt install mupdf-tools`.
+  For internal PDF links on Ubuntu 24.04, use the Homebrew version.
+- **Windows** — Copy `mutool.exe` from Didakt’s Windows ZIP to a folder already on your `PATH`.
 
 ## Terminal compatibility
 
