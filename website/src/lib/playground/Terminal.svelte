@@ -23,6 +23,8 @@
     let terminal: HTMLElement;
     let tree: Tree;
     let treeWidth = $state(0);
+    let sidebarWidth = $state(0);
+    const sidebarShown = $derived(w.sidebarVisible && sidebarWidth > 0);
     let reader = $state<Reader>()!;
     let side = $state<Side>()!;
     let collection = $state<{ key: (key: string) => boolean; hasActiveFilter: () => boolean }>()!;
@@ -182,6 +184,15 @@
         w.focus(panes[(index + panes.length) % panes.length]);
     }
 
+    function toggleSidebar() {
+        if (sidebarShown) {
+            w.reading.sidebarVisible = false;
+            w.focus('main');
+        } else {
+            w.focus('side');
+        }
+    }
+
     function startPrefix() {
         w.prefix = true;
         w.focus(w.pane);
@@ -208,7 +219,7 @@
                 break;
             case '0':
                 if (reading) {
-                    w.toggleSidebar();
+                    toggleSidebar();
                 }
                 break;
             case '1':
@@ -445,8 +456,8 @@
             >
                 <Plus size={15} />
             </button>
-            <button class="toggle-sidebar" onclick={() => w.toggleSidebar()}>
-                {w.sidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
+            <button class="toggle-sidebar" onclick={toggleSidebar}>
+                {sidebarShown ? 'Hide sidebar' : 'Show sidebar'}
             </button>
         </div>
         <div
@@ -468,7 +479,13 @@
             {/if}
         </div>
         {#if reading}
-            <div hidden={!w.sidebarVisible} class="side-pane" tabindex="-1" data-pane="side">
+            <div
+                bind:offsetWidth={sidebarWidth}
+                hidden={!w.sidebarVisible}
+                class="side-pane"
+                tabindex="-1"
+                data-pane="side"
+            >
                 {#key w.activeId}
                     <Side bind:this={side} />
                 {/key}

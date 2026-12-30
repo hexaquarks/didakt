@@ -15,6 +15,10 @@ fn separator(area: Rect) -> &'static str {
     }
 }
 
+const HIDE_SIDEBAR: &str = " Hide sidebar ";
+const SHOW_SIDEBAR: &str = " Show sidebar ";
+pub(super) const TOGGLE_WIDTH: u16 = HIDE_SIDEBAR.len() as u16;
+
 const MODES: [PaperSideMode; 3] = [
     PaperSideMode::Chat,
     PaperSideMode::Notes,
@@ -136,7 +140,7 @@ impl super::Workspace {
             return;
         }
 
-        if !self.sidebar_shown() {
+        if self.workspace_layout(self.screen.get()).chat.is_empty() {
             self.pane_drag = None;
             self.zoom = None;
             self.reveal_reader_sidebar();
@@ -149,19 +153,7 @@ impl super::Workspace {
         }
     }
 
-    fn sidebar_shown(&self) -> bool {
-        self.reader_sidebar_visible() && self.zoom != Some(Focus::Content)
-    }
-
-    pub(super) fn sidebar_label(&self) -> &'static str {
-        if self.sidebar_shown() {
-            " Hide sidebar "
-        } else {
-            " Show sidebar "
-        }
-    }
-
-    pub(super) fn draw_sidebar_toggle(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw_sidebar_toggle(&self, frame: &mut Frame, area: Rect, shown: bool) {
         if area.is_empty() {
             return;
         }
@@ -170,7 +162,8 @@ impl super::Workspace {
             .fg(theme::ACCENT)
             .bg(theme::RAISED_BUTTON)
             .bold();
-        frame.render_widget(Line::styled(self.sidebar_label(), style), area);
+        let label = if shown { HIDE_SIDEBAR } else { SHOW_SIDEBAR };
+        frame.render_widget(Line::styled(label, style), area);
         if !self.overlay_open() {
             self.hover.borrow().paint(frame, area);
         }

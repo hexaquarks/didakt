@@ -348,7 +348,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
                 .set_style(bounds, Style::new().bg(theme::HOVER_ROW));
         }
     }
-    workspace.draw_tabs(frame, layout.tabs);
+    workspace.draw_tabs(frame, &layout);
     if workspace.browse.is_some() {
         workspace.dashboard.hide();
         let focused = workspace.focus.get() == Focus::Content;

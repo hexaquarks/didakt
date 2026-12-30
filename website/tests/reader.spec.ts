@@ -445,9 +445,14 @@ test('playground keys filter by action or sequence and recover from no matches',
     await expect(search).toBeHidden();
 });
 
-test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ page }) => {
+test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ page, isMobile }) => {
     await start(page);
     const sidebar = page.locator('.side-pane');
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+        await expect(sidebar).toBeVisible();
+    }
+
     await button(page, 'Hide sidebar').click();
     await expect(sidebar).toBeHidden();
     await expect(rendered(page, 4)).toContainText('Figure 1');

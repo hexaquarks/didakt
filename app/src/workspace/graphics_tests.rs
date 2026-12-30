@@ -4320,3 +4320,29 @@ fn reader_sidebar_reclaims_the_split_and_restores_the_focused_tool() {
         assert_eq!(workspace.showing_citations(), key == '3');
     }
 }
+
+#[test]
+fn reader_sidebar_toggle_follows_the_visible_pane_in_a_short_terminal() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    for (label, target) in [
+        ("Show sidebar", super::Focus::Assistant),
+        ("Hide sidebar", super::Focus::Content),
+    ] {
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert!(terminal.backend().to_string().contains(label));
+
+        let screen = terminal.backend().buffer().area;
+        let tabs = workspace.workspace_layout(screen).tabs;
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: tabs.right() - 4,
+            row: tabs.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        workspace.handle_mouse(click, screen);
+        assert!(workspace.focus.get() == target);
+    }
+}

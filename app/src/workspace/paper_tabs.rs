@@ -743,7 +743,7 @@ impl Workspace {
         }
 
         // Keep the entire tab strip available for titles, pins and drag destinations.
-        let width = self.sidebar_label().len() as u16;
+        let width = super::paper_side::TOGGLE_WIDTH;
         let x = area.right().saturating_sub(width);
         if x <= new_tab.right() {
             return Rect::default();
@@ -752,7 +752,8 @@ impl Workspace {
         Rect::new(x, area.y, width, 1)
     }
 
-    pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
+    pub(super) fn draw_tabs(&self, frame: &mut Frame, layout: &super::view::WorkspaceLayout) {
+        let area = layout.tabs;
         self.tabs.hovered.set(None);
         let selected = self.active_tab();
         let active = selected.unwrap_or_default();
@@ -764,7 +765,9 @@ impl Workspace {
         let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
 
         let strip = tab_strip(area, order, active);
-        self.draw_sidebar_toggle(frame, self.sidebar_toggle(area, strip.new_tab));
+        let toggle = self.sidebar_toggle(area, strip.new_tab);
+        self.draw_sidebar_toggle(frame, toggle, !layout.chat.is_empty());
+
         for (index, rect, label) in strip.tabs {
             let (fill, title) = if Some(index) == selected {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())

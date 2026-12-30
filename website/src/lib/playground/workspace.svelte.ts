@@ -271,11 +271,6 @@ export class Workspace {
         this.history.unshift(activityEntry(action, id, 0, subject));
     }
 
-    toggleSidebar() {
-        this.reading.sidebarVisible = !this.sidebarVisible;
-        this.focus(this.sidebarVisible ? 'side' : 'main');
-    }
-
     toggleSidebarDefault() {
         this.sidebarDefault = !this.sidebarDefault;
         for (const reading of Object.values(this.readings)) {
