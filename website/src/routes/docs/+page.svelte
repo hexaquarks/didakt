@@ -74,90 +74,82 @@
 >
     <section id="install">
         <h2>Install Didakt</h2>
-        <p>
-            On macOS and Linux, <a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> installs
-            Didakt and its dependencies, including D-Bus on Linux.
-        </p>
+        <h3><a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> (macOS and Linux)</h3>
         <Command command={brew} />
         <p>Run <code>didakt</code> to open your library.</p>
 
+        <h3>Download a binary</h3>
+        <p><a href={download} target="_blank" rel="noreferrer">Download</a> the archive for your system.</p>
+        <ul>
+            <li>
+                <strong>macOS and Linux</strong> — Choose <code>aarch64</code> for Apple silicon or ARM64, or
+                <code>x86_64</code>
+                for Intel or AMD. Extract the archive and run <code>./didakt</code>.
+            </li>
+            <li>
+                <strong>Windows x64</strong> — Extract the entire
+                <code>didakt-x86_64-pc-windows-msvc.zip</code>
+                into a fresh folder and run <code>.\didakt.exe</code> in PowerShell. Windows Smart App Control may
+                block the unsigned executable.
+            </li>
+        </ul>
+        <p>
+            If Linux reports missing libraries, install the D-Bus runtime (<code>libdbus-1-3</code> on Debian
+            and Ubuntu) for <code>libdbus-1.so.3</code>, or the OpenSSL 3 runtime for <code>libssl.so.3</code>
+            or <code>libcrypto.so.3</code> (ARM64 only).
+        </p>
+
         <h3 id="source">Build with Cargo</h3>
         <p>
-            For either a tagged release or a local checkout, install the stable Rust toolchain with
-            <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>, which includes Cargo.
-            You’ll also need the build tools for your platform.
+            Install Rust and Cargo with <a href="https://rustup.rs/" target="_blank" rel="noreferrer">
+                rustup
+            </a>. For either Cargo build, install any missing tools for your system.
         </p>
         <ul>
             <li>
-                <strong>Linux</strong> requires C build tools, <code>pkg-config</code>, and the D-Bus and
-                OpenSSL development headers. On Debian and Ubuntu, install <code>build-essential</code>,
-                <code>pkg-config</code>, <code>libdbus-1-dev</code> and <code>libssl-dev</code>.
-            </li>
-            <li>
-                <strong>macOS</strong> requires the Xcode Command Line Tools. Install them with
+                <strong>macOS</strong> — Install the Xcode Command Line Tools with
                 <code>xcode-select --install</code>.
             </li>
             <li>
-                <strong>Windows</strong> requires
+                <strong>Linux</strong> — You need C build tools, <code>pkg-config</code> and the D-Bus and
+                OpenSSL development headers. On Debian or Ubuntu, run
+                <code>sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev</code>.
+            </li>
+            <li>
+                <strong>Windows</strong> — Select <strong>Desktop development with C++</strong> in
                 <a
                     href="https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc"
                     target="_blank"
                     rel="noreferrer"
                 >
                     Microsoft C++ Build Tools
-                </a>
-                with the
-                <strong>Desktop development with C++</strong> workload.
+                </a>.
             </li>
         </ul>
-        <p>To install the tagged Didakt {version} release, run the following command.</p>
+        <p>Install Didakt {version}, then run <code>didakt</code>.</p>
         <Command command={cargo} />
 
         <h3 id="run-from-source">Run from source</h3>
         <p>
-            To try the latest changes on <code>main</code> before the next release, install
+            To run the latest code on <code>main</code>, install
             <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and follow the
-            <a href="#source">Cargo build requirements</a>. Then clone and run Didakt.
+            <a href="#source">Cargo build requirements</a>.
         </p>
         <Command command="git clone https://github.com/hexaquarks/didakt.git" />
         <Command command="cd didakt" />
         <Command command="cargo run --locked" />
 
-        <h3>Download a binary</h3>
-        <p>
-            The release archives contain prebuilt executables.
-            <a href={download} target="_blank" rel="noreferrer">Download</a> the macOS or Linux archive.
-            Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
-            <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
-        </p>
-        <p>
-            If a Linux release binary reports a missing <code>libdbus-1.so.3</code>, install your D-Bus
-            runtime package (<code>libdbus-1-3</code> on Debian and Ubuntu). For the ARM64 release, install
-            the OpenSSL 3 runtime libraries if <code>libssl.so.3</code> or <code>libcrypto.so.3</code> is missing.
-        </p>
-
-        <p>
-            On Windows x64, look for <code>didakt-x86_64-pc-windows-msvc.zip</code> in the release assets.
-            Extract the entire ZIP into a fresh folder and run <code>.\didakt.exe</code> from PowerShell there.
-            Windows Smart App Control may block the unsigned executable.
-        </p>
-
         <h3 id="pdf-tools">PDF tools</h3>
         <p>
-            Didakt uses MuPDF’s <code>mutool</code> to open PDFs. Homebrew installs <code>mupdf-tools</code>
-            automatically. The Windows release ZIP includes <code>mutool.exe</code>, which should stay beside
-            <code>didakt.exe</code>.
+            Homebrew includes MuPDF’s <code>mutool</code>. Keep the Windows ZIP’s <code>mutool.exe</code>
+            beside <code>didakt.exe</code>.
         </p>
         <p>
-            If you install with Cargo, run from source, or use a standalone macOS or Linux archive, run
-            <code>mutool -v</code> to check whether you already have it. If it’s missing, install it with
-            <code>brew install mupdf-tools</code> on macOS or <code>sudo apt install mupdf-tools</code> on Debian
-            and Ubuntu.
+            For Cargo builds, source runs and macOS or Linux archives, check <code>mutool -v</code>. If it’s
+            missing, install MuPDF tools with <code>brew install mupdf-tools</code> on macOS or
+            <code>sudo apt install mupdf-tools</code> on Debian or Ubuntu.
         </p>
         <p>On Windows, MuPDF may need the Microsoft Visual C++ x64 Redistributable.</p>
-
-        <h3>Secure API key storage</h3>
-        <p>On Linux, secure API key storage uses a Secret Service provider.</p>
     </section>
 
     <section id="terminal-compatibility">

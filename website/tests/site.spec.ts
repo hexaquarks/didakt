@@ -205,11 +205,11 @@ test('installation methods switch on the homepage and link to the guide', async 
     await expect(install.locator('h2')).toHaveText('Install Didakt');
     await expect(install.locator('details')).toHaveCount(0);
     await expect(install.getByRole('heading', { level: 3 })).toHaveText([
+        'Homebrew (macOS and Linux)',
+        'Download a binary',
         'Build with Cargo',
         'Run from source',
-        'Download a binary',
-        'PDF tools',
-        'Secure API key storage'
+        'PDF tools'
     ]);
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',

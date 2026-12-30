@@ -57,31 +57,43 @@ https://github.com/user-attachments/assets/da90c47b-781a-4a9c-9338-b08377b881bf
 
 ### Homebrew (macOS and Linux)
 
-Homebrew installs Didakt and its dependencies, including D-Bus on Linux.
-
 ```sh
 brew install hexaquarks/tap/didakt
+didakt
 ```
+
+### Release binaries
+
+[Download the archive for your system](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0).
+
+- **macOS and Linux** — Choose `aarch64` for Apple silicon or ARM64, or `x86_64` for Intel or AMD.
+  Extract the archive and run `./didakt`.
+- **Windows x64** — Extract the entire `didakt-x86_64-pc-windows-msvc.zip` and run `.\didakt.exe` in PowerShell.
+  Windows Smart App Control may block the unsigned executable.
+
+If Linux reports missing libraries, install the D-Bus runtime (`libdbus-1-3` on Debian and Ubuntu)
+for `libdbus-1.so.3`, or the OpenSSL 3 runtime for `libssl.so.3` or `libcrypto.so.3` (ARM64 only).
 
 ### Build with Cargo
 
-For either a tagged release or a local checkout, install the stable Rust toolchain with
-[rustup](https://rustup.rs/), which includes Cargo. You’ll also need the build tools for your platform.
+Install Rust and Cargo with [rustup](https://rustup.rs/). For either Cargo build, install any missing tools for your system.
 
-- **Linux** requires C build tools, `pkg-config`, and the D-Bus and OpenSSL development headers.
-  On Debian and Ubuntu, install `build-essential`, `pkg-config`, `libdbus-1-dev` and `libssl-dev`.
-- **macOS** requires the Xcode Command Line Tools. Install them with `xcode-select --install`.
-- **Windows** requires [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
-  with the **Desktop development with C++** workload.
+- **macOS** — Install the Xcode Command Line Tools with `xcode-select --install`.
+- **Linux** — You need C build tools, `pkg-config` and the D-Bus and OpenSSL development headers.
+  On Debian or Ubuntu, run `sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev`.
+- **Windows** — Select **Desktop development with C++** in [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc).
+
+Install and start the release with Cargo.
 
 ```sh
 cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
+didakt
 ```
 
 ### Run from source
 
-To try the latest changes on `main` before the next release, install [Git](https://git-scm.com/install)
-and follow the [Cargo build requirements](#build-with-cargo). Then clone and run Didakt.
+To run the latest code on `main`, install [Git](https://git-scm.com/install) and follow the
+[Cargo build requirements](#build-with-cargo).
 
 ```sh
 git clone https://github.com/hexaquarks/didakt.git
@@ -89,32 +101,15 @@ cd didakt
 cargo run --locked
 ```
 
-To install Didakt from your checkout, run `cargo install --locked --path .`.
-
-### Release binaries (macOS, Linux and Windows x64)
-
-The [release archives](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0) contain prebuilt executables.
-On macOS and Linux, extract the archive and run `./didakt`.
-On Windows x64, extract all of `didakt-x86_64-pc-windows-msvc.zip` and run `.\didakt.exe` in PowerShell.
-Windows Smart App Control may block the unsigned executable.
-
-If a Linux release binary reports a missing `libdbus-1.so.3`, install your D-Bus runtime package
-(`libdbus-1-3` on Debian and Ubuntu). For the ARM64 release, install the OpenSSL 3 runtime libraries if
-`libssl.so.3` or `libcrypto.so.3` is missing.
+To install from this checkout, run `cargo install --locked --path .`.
 
 ### PDF tools
 
-Didakt uses MuPDF’s `mutool` to open PDFs. Homebrew installs `mupdf-tools` automatically.
-The Windows release ZIP includes `mutool.exe`, which should stay beside `didakt.exe`.
+Homebrew includes MuPDF’s `mutool`. Keep the Windows ZIP’s `mutool.exe` beside `didakt.exe`.
 
-If you install with Cargo, run from source, or use a standalone macOS or Linux archive, run
-`mutool -v` to check whether you already have it. If it’s missing, install it with
-`brew install mupdf-tools` on macOS or `sudo apt install mupdf-tools` on Debian and Ubuntu.
-
-### Secure API key storage
-
-On Linux, secure API key storage uses a Secret Service provider.
-See the [installation guide](https://didakt.vercel.app/docs/#install) for more details.
+For Cargo builds, source runs and macOS or Linux archives, check `mutool -v`.
+If it’s missing, install MuPDF tools with `brew install mupdf-tools` on macOS or
+`sudo apt install mupdf-tools` on Debian or Ubuntu.
 
 ## Terminal compatibility
 
