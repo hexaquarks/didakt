@@ -38,7 +38,6 @@ const COMPACT_FOOTER_COLUMNS: usize = 36;
 const MIN_PANE_ROWS: u16 = 2;
 // Keep the mode tabs, input and model or Vim status above the keys.
 const MIN_SIDE_ROWS: u16 = 3;
-const EDITOR_NAVIGATION_WIDTH: usize = "Ctrl+x a Actions Esc Back Ctrl+x p PDF ".len();
 const SAVED_SCOPE_ROWS: u16 = 3;
 const PAPER_LIST_FOOTER_ROWS: usize = 2;
 const READER_FEEDBACK_ROWS: usize = 2;
@@ -1289,6 +1288,10 @@ fn route_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 }
 
+fn editor_navigation_width(prefix: PrefixKey) -> usize {
+    Line::raw(prefix.expand("prefix+a Actions Esc Back prefix+p PDF ")).width()
+}
+
 fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     if workspace.can_retry_saved_library() && !layout.tree.is_empty() {
         let mut retry = PaneFooter::new(layout.tree.width, 1);
@@ -1302,7 +1305,8 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let side = if pdf.is_empty() && !workspace.showing_citations() {
         // Give the standalone editor's navigation and save status priority over padding.
         let status = editor_save_width(workspace).max("Saved".len());
-        let minimum = (EDITOR_NAVIGATION_WIDTH + status) as u16;
+        let minimum =
+            (editor_navigation_width(workspace.editor_settings.prefix_key) + status) as u16;
         let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
         editor.inner(Margin::new(inset, 0))
     } else {
@@ -1601,7 +1605,7 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
         let mut reserved = editor_save_width(workspace);
         if workspace.notes.visible
             && workspace.notes.save_status().is_some()
-            && !footer.fits_width(EDITOR_NAVIGATION_WIDTH + reserved)
+            && !footer.fits_width(editor_navigation_width(prefix) + reserved)
         {
             reserved = 0;
         }
@@ -1863,7 +1867,7 @@ impl GlobalStatus {
             "Hide tree"
         };
         let tree = theme::shortcuts(&[(&tree_key, tree_label)]);
-        let controls = Self::right_controls(area, width, tree.width(), prefix);
+        let controls = Self::right_controls(area, width, tree.width(), &prefix);
 
         let tree_width = if tree.width() + CONTROL_GAP <= width - usize::from(controls.area.width) {
             tree.width() as u16

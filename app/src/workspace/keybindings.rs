@@ -30,84 +30,7 @@ pub(super) const KEYBINDINGS_KEY: char = '?';
 pub(super) const OPEN_NOTEBOOK_KEY: char = 'o';
 pub(super) const OPEN_NOTEBOOK_HINT: &str = "prefix+o";
 
-// Limit recording to distinct control bytes unused by direct shortcuts and editors.
-// Tab, Return, Backspace and flow control can alias other Ctrl combinations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(into = "String")]
-pub(super) struct PrefixKey {
-    letter: char,
-    label: &'static str,
-}
-
-impl Default for PrefixKey {
-    fn default() -> Self {
-        Self::X
-    }
-}
-
-impl PrefixKey {
-    const X: Self = Self {
-        letter: 'x',
-        label: "Ctrl+x",
-    };
-    const G: Self = Self {
-        letter: 'g',
-        label: "Ctrl+g",
-    };
-    const CHOICES: [Self; 4] = [
-        Self::X,
-        Self::G,
-        Self {
-            letter: 'l',
-            label: "Ctrl+l",
-        },
-        Self {
-            letter: 'o',
-            label: "Ctrl+o",
-        },
-    ];
-
-    pub(super) fn record(event: KeyEvent) -> Result<Self, &'static str> {
-        if event.modifiers != KeyModifiers::CONTROL
-            || !matches!(event.code, KeyCode::Char('a'..='z'))
-        {
-            return Err("Use Ctrl+x, Ctrl+g, Ctrl+l or Ctrl+o");
-        }
-
-        Self::CHOICES
-            .into_iter()
-            .find(|key| key.matches(event))
-            .ok_or("Reserved key. Use Ctrl+x, Ctrl+g, Ctrl+l or Ctrl+o")
-    }
-
-    pub(super) fn matches(self, event: KeyEvent) -> bool {
-        event.modifiers == KeyModifiers::CONTROL && event.code == KeyCode::Char(self.letter)
-    }
-
-    pub(super) fn label(self) -> &'static str {
-        self.label
-    }
-
-    pub(super) fn expand(self, template: &str) -> String {
-        template.replace("prefix+", &format!("{} ", self.label()))
-    }
-}
-
-impl From<PrefixKey> for String {
-    fn from(key: PrefixKey) -> Self {
-        key.label().into()
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for PrefixKey {
-    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(input)?;
-        let key = Self::CHOICES
-            .into_iter()
-            .find(|entry| value.as_str() == Some(entry.label));
-        Ok(key.unwrap_or_default())
-    }
-}
+pub(super) use super::prefix_key::PrefixKey;
 
 // Match Texo's tmux-style repeat window for uppercase resize commands.
 const RESIZE_REPEAT_WINDOW: Duration = Duration::from_millis(500);
@@ -192,62 +115,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefix_recording_accepts_only_distinct_unassigned_control_keys() {
-        for binding in PrefixKey::CHOICES {
-            let PrefixKey { letter, label } = binding;
-            let event = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
-            assert_eq!(PrefixKey::record(event), Ok(binding));
-
-            let saved = serde_json::to_value(binding).unwrap();
-            assert_eq!(saved, label);
-            assert_eq!(serde_json::from_value::<PrefixKey>(saved).unwrap(), binding);
-        }
-
-        for letter in "abcdefhijkmnpqrstuvwyz".chars() {
-            let event = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
-            assert!(PrefixKey::record(event).is_err());
-        }
-
-        for code in [
-            KeyCode::Esc,
-            KeyCode::Tab,
-            KeyCode::Backspace,
-            KeyCode::Enter,
-            KeyCode::Char('g'),
-        ] {
-            assert!(PrefixKey::record(code.into()).is_err());
-        }
-
-        for modifiers in [KeyModifiers::ALT, KeyModifiers::SHIFT, KeyModifiers::SUPER] {
-            let event = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL | modifiers);
-            assert!(PrefixKey::record(event).is_err());
-        }
-    }
-
-    #[test]
     fn prefix_cancel_disarms_shifted_resize_and_repeat() {
         let mut prefix = Prefix::default();
         let chord = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
         let resize = KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT);
         let now = Instant::now();
 
-        prefix.handle_at(chord, PrefixKey::G, now);
+        prefix.handle_at(chord, PrefixKey::record(chord), now);
         assert!(matches!(
-            prefix.handle_at(resize, PrefixKey::G, now),
+            prefix.handle_at(resize, PrefixKey::record(chord), now),
             PrefixInput::Action(KeyCode::Char('H'))
         ));
         assert!(matches!(
-            prefix.handle_at(resize, PrefixKey::G, now),
+            prefix.handle_at(resize, PrefixKey::record(chord), now),
             PrefixInput::Action(_)
         ));
 
         prefix.cancel();
         assert!(matches!(
-            prefix.handle_at(resize, PrefixKey::X, now),
+            prefix.handle_at(resize, PrefixKey::default(), now),
             PrefixInput::Pass
         ));
 
-        prefix.handle_at(chord, PrefixKey::G, now);
+        prefix.handle_at(chord, PrefixKey::record(chord), now);
         prefix.cancel();
         assert!(!prefix.armed);
     }

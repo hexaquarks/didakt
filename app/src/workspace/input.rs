@@ -249,6 +249,23 @@ impl Workspace {
             && self.active_document().is_some()
     }
 
+    fn editing_plain_key(&self, key: KeyEvent) -> bool {
+        if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+            || matches!(key.code, KeyCode::F(_))
+        {
+            return false;
+        }
+
+        self.library_field_has_focus()
+            || self.queue_search_focused()
+            || self.editing_pdf_search()
+            || self.editing_sections()
+            || (self.discovery_has_focus() && self.discovery.editing_input())
+            || (self.paper_side_has_focus() && !self.showing_citations())
+            || (self.notes_focused() && self.all_notes.typing())
+            || (self.notebook_screen() && self.notebook.is_editing())
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if key.kind == KeyEventKind::Release {
             return ControlFlow::Continue(());
@@ -325,6 +342,22 @@ impl Workspace {
             self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
+
+        // A chosen prefix wins over a direct shortcut, including Quit. Leave
+        // ordinary keystrokes with the active editor or search field.
+        if !self.overlay_open() && (self.prefix.armed || !self.editing_plain_key(key)) {
+            match self.prefix.handle(key, self.editor_settings.prefix_key) {
+                PrefixInput::Pending => return ControlFlow::Continue(()),
+                PrefixInput::Action(KeyCode::Char('q')) => return self.request_quit(),
+                PrefixInput::Action(KeyCode::Char(command)) => {
+                    self.handle_prefix_action(command, self.screen.get());
+                    return ControlFlow::Continue(());
+                }
+                PrefixInput::Action(_) => return ControlFlow::Continue(()),
+                PrefixInput::Pass => {}
+            }
+        }
+
         let editing_sections = !self.prefix.armed && self.editing_sections();
         if editing_sections && self.pages_key(key) {
             return ControlFlow::Continue(());
@@ -360,18 +393,21 @@ impl Workspace {
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
-            match self.prefix.handle(key, self.editor_settings.prefix_key) {
-                PrefixInput::Action(KeyCode::Char('/')) => {
-                    self.shortcuts = None;
-                    self.open_workspace_actions();
-                    return ControlFlow::Continue(());
+            let editing =
+                help.searching() && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            if self.prefix.armed || (!editing && key.code != KeyCode::Esc) {
+                match self.prefix.handle(key, self.editor_settings.prefix_key) {
+                    PrefixInput::Action(KeyCode::Char('/')) => {
+                        self.shortcuts = None;
+                        self.open_workspace_actions();
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pending | PrefixInput::Action(_) => {
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pass => {}
                 }
-                PrefixInput::Pending | PrefixInput::Action(_) => {
-                    return ControlFlow::Continue(());
-                }
-                PrefixInput::Pass => {}
             }
-
             if help.handle(Event::Key(key), self.screen.get()) {
                 self.shortcuts = None;
             }
@@ -386,17 +422,6 @@ impl Workspace {
         if self.handle_inbox_overlay(Event::Key(key)) {
             return ControlFlow::Continue(());
         }
-        match self.prefix.handle(key, self.editor_settings.prefix_key) {
-            PrefixInput::Pending => return ControlFlow::Continue(()),
-            PrefixInput::Action(KeyCode::Char('q')) => return self.request_quit(),
-            PrefixInput::Action(KeyCode::Char(command)) => {
-                self.handle_prefix_action(command, self.screen.get());
-                return ControlFlow::Continue(());
-            }
-            PrefixInput::Action(_) => return ControlFlow::Continue(()),
-            PrefixInput::Pass => {}
-        }
-
         // Escape belongs to the visible tree. A hidden Browse draft or reader must stay open.
         if key.code == KeyCode::Esc && self.compact_tree_visible(self.screen.get()) {
             return ControlFlow::Continue(());
@@ -2273,6 +2298,10 @@ impl Workspace {
     }
 
     fn is_quit_shortcut(&self, key: KeyEvent) -> bool {
+        if self.editor_settings.prefix_key.matches(key) {
+            return false;
+        }
+
         if (key.code, key.modifiers) == (KeyCode::Char('q'), KeyModifiers::CONTROL) {
             return true;
         }

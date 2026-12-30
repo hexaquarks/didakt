@@ -415,16 +415,7 @@ impl SettingsDialog {
             return;
         }
 
-        if key.code == KeyCode::Esc {
-            self.recording = false;
-            self.error = None;
-            return;
-        }
-
-        match PrefixKey::record(key) {
-            Ok(binding) => self.set_prefix(binding),
-            Err(message) => self.error = Some(message),
-        }
+        self.set_prefix(PrefixKey::record(key));
     }
 
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
@@ -504,7 +495,7 @@ impl SettingsDialog {
 
     fn handle_bindings(&mut self, event: &Event, screen: Rect) -> bool {
         let layout = SettingsLayout::new(screen);
-        let [_, _, area] = binding_areas(&layout);
+        let [_, _, area] = self.binding_areas(&layout);
         match event {
             Event::Key(key) if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) => return false,
             Event::Key(key)
@@ -631,7 +622,7 @@ impl SettingsDialog {
         };
         if target == Bindings
             && !screen.is_empty()
-            && binding_areas(&SettingsLayout::new(screen))[2].is_empty()
+            && self.binding_areas(&SettingsLayout::new(screen))[2].is_empty()
         {
             self.select(if key == KeyCode::Tab { Cancel } else { Prefix });
         } else {
@@ -693,7 +684,7 @@ impl SettingsDialog {
         } else if self.section == Section::General {
             self.click_general(layout.content, point);
         } else if self.section == Section::Keybindings {
-            let [prefix, reset, _] = binding_areas(&layout);
+            let [prefix, reset, _] = self.binding_areas(&layout);
             if prefix.contains(point) {
                 self.select(Control::Prefix);
             } else if reset.contains(point) {
@@ -718,12 +709,32 @@ impl SettingsDialog {
         None
     }
 
+    fn binding_areas(&self, layout: &SettingsLayout) -> [Rect; 3] {
+        let area = with_marker_space(layout.content, layout.dialog);
+        let [row, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)])
+            .spacing(u16::from(area.height >= SECTION_HEIGHT))
+            .areas(area);
+        let value_width = Line::raw(self.draft.prefix_key.label())
+            .width()
+            .max(RECORDING_LABEL.chars().count());
+        let prefix_width = ("  Prefix key    ".len() + value_width) as u16;
+        let reset_width = "  Reset  ".len() as u16;
+        let [prefix, reset, _] = Layout::horizontal([
+            Constraint::Length(prefix_width.min(row.width.saturating_sub(reset_width + 1))),
+            Constraint::Length(reset_width),
+            Constraint::Min(0),
+        ])
+        .spacing(1)
+        .areas(row);
+        [prefix, reset, list]
+    }
+
     fn focus_area(&self, layout: &SettingsLayout) -> Rect {
         match self.focus {
             Control::Sidebar => layout.sidebar[self.section as usize],
-            Control::Prefix => binding_areas(layout)[0],
-            Control::Reset => binding_areas(layout)[1],
-            Control::Bindings => binding_areas(layout)[2],
+            Control::Prefix => self.binding_areas(layout)[0],
+            Control::Reset => self.binding_areas(layout)[1],
+            Control::Bindings => self.binding_areas(layout)[2],
             Control::ReadableOnly => providers::pdf_row(layout),
             Control::Source(provider) => {
                 self.provider_rows(layout).options[providers::index(provider)]
@@ -776,7 +787,7 @@ impl SettingsDialog {
             hover.paint_all(frame, self.provider_rows(&layout).options);
             hover.paint_all(frame, [providers::pdf_row(&layout)]);
         } else if self.section == Section::Keybindings {
-            let [prefix, reset, area] = binding_areas(&layout);
+            let [prefix, reset, area] = self.binding_areas(&layout);
             hover.paint_all(frame, [prefix, reset]);
             self.bindings.hover_settings(frame, hover, area);
         } else {
@@ -818,9 +829,9 @@ impl SettingsDialog {
             Section::Sources => self.draw_sources(frame, &layout, quota),
             Section::General => self.draw_general(frame, layout.content),
             Section::Keybindings => {
-                let [prefix, reset, area] = binding_areas(&layout);
+                let [prefix, reset, area] = self.binding_areas(&layout);
                 let value = if self.recording {
-                    RECORDING_LABEL
+                    RECORDING_LABEL.to_owned()
                 } else {
                     self.draft.prefix_key.label()
                 };
@@ -864,21 +875,21 @@ impl SettingsDialog {
                 hints.width = checkbox.x.saturating_sub(hints.x);
             }
         }
-        let escape = if self.recording {
-            "Cancel"
-        } else if self.focus == Control::Bindings && self.bindings.searching() {
+        let escape = if self.focus == Control::Bindings && self.bindings.searching() {
             "Clear"
         } else {
             "Back"
         };
         let keys = [("Enter", action), ("Esc", escape)];
-        let visible = !self.recording && !self.focus_area(&layout).is_empty();
-        theme::draw_keys(
-            frame,
-            hints,
-            &keys[usize::from(!visible)..],
-            visible && self.focus != Control::Cancel,
-        );
+        let visible = !self.focus_area(&layout).is_empty();
+        if !self.recording {
+            theme::draw_keys(
+                frame,
+                hints,
+                &keys[usize::from(!visible)..],
+                visible && self.focus != Control::Cancel,
+            );
+        }
 
         self.draw_focus_marker(frame, &layout);
         if let Some(picker) = &self.picker {
@@ -980,23 +991,6 @@ impl SettingsDialog {
         let marker = Rect::new(x, area.y, 1, 1);
         frame.render_widget(Line::raw(theme::LIST_POINTER), marker);
     }
-}
-
-fn binding_areas(layout: &SettingsLayout) -> [Rect; 3] {
-    let area = with_marker_space(layout.content, layout.dialog);
-    let [row, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)])
-        .spacing(u16::from(area.height >= SECTION_HEIGHT))
-        .areas(area);
-    let prefix_width = ("  Prefix key    ".len() + RECORDING_LABEL.chars().count()) as u16;
-    let reset_width = "  Reset  ".len() as u16;
-    let [prefix, reset, _] = Layout::horizontal([
-        Constraint::Length(prefix_width),
-        Constraint::Length(reset_width),
-        Constraint::Min(0),
-    ])
-    .spacing(1)
-    .areas(row);
-    [prefix, reset, list]
 }
 
 fn draw_rule(frame: &mut Frame, column: Rect, y: u16) {

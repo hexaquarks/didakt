@@ -706,7 +706,7 @@ impl ShortcutHelp {
         let [prefix, ..] = Self::shortcut_layout(Self::shortcut_modal_area(screen));
         let width = prefix
             .width
-            .min("Prefix: ".len() as u16 + self.prefix_key.label().len() as u16);
+            .min("Prefix: ".len() as u16 + Line::raw(self.prefix_key.label()).width() as u16);
         Rect { width, ..prefix }
     }
 

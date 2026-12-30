@@ -104,9 +104,18 @@ impl Selection {
         }
     }
 
+    pub(in crate::workspace) fn arm_prefix(&mut self, key: KeyEvent) -> bool {
+        if self.prefix || key.code == KeyCode::Esc || !self.prefix_key.matches(key) {
+            return false;
+        }
+
+        self.prefix = true;
+        true
+    }
+
     pub fn step(&mut self, layout: &Layout, key: KeyEvent, start: usize) -> Option<usize> {
         let begin = self.prefix && key.modifiers.is_empty() && key.code == KeyCode::Char('v');
-        self.prefix = self.prefix_key.matches(key);
+        self.prefix = false;
         let extend = key.modifiers == KeyModifiers::SHIFT;
         if !(begin || extend || self.active && key.modifiers.is_empty()) {
             return None;

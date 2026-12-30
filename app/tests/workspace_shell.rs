@@ -3570,8 +3570,7 @@ fn prefix_key_is_staged_persisted_and_reset_per_profile() {
         workspace.handle_key(control('q')),
         ControlFlow::Continue(())
     );
-    assert!(text(&draw(&workspace, 144, 43)).contains("Reserved key"));
-    press(&mut workspace, KeyCode::Esc);
+    assert!(text(&draw(&workspace, 144, 43)).contains("Ctrl+q s"));
     press(&mut workspace, KeyCode::Enter);
     let _ = workspace.handle_key(control('g'));
     let draft = draw(&workspace, 144, 43);
@@ -3666,4 +3665,78 @@ fn custom_prefix_preserves_typed_chat_and_clickable_reader_actions() {
     assert!(text(&draw(&workspace, 144, 43)).contains("Change explanation level"));
     press(&mut workspace, KeyCode::Esc);
     assert!(text(&draw(&workspace, 144, 43)).contains("glxo"));
+}
+
+#[test]
+fn arbitrary_prefixes_override_shortcuts_and_keep_settings_reachable() {
+    for (key, name) in [
+        (KeyCode::Char(' ').into(), "Space"),
+        (KeyCode::Char('q').into(), "q"),
+        (KeyCode::Esc.into(), "Esc"),
+        (KeyCode::Enter.into(), "Enter"),
+        (KeyCode::Tab.into(), "Tab"),
+        (KeyCode::Left.into(), "Left"),
+        (KeyCode::Char('s').into(), "s"),
+        (
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+            "Ctrl+q",
+        ),
+        (
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL | KeyModifiers::ALT),
+            "Ctrl+Alt+PageDown",
+        ),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        let library = profile.path().join("library");
+        let reopen =
+            || Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+        let mut workspace = reopen();
+        prefix(&mut workspace, 's');
+        for label in ["Keybindings", "Prefix key"] {
+            let frame = draw(&workspace, 144, 43);
+            click_label(&mut workspace, &frame, label);
+        }
+
+        assert_eq!(workspace.handle_key(key), ControlFlow::Continue(()));
+        let draft = draw(&workspace, 144, 43);
+        assert!(text(&draft).contains(&format!("Prefix key  {name}")));
+        assert!(text(&draft).contains("Ctrl+x s"));
+        click_label(&mut workspace, &draft, "Apply");
+        assert!(text(&draw(&workspace, 144, 43)).contains(&format!("{name} s")));
+        drop(workspace);
+
+        let mut workspace = reopen();
+        assert_eq!(workspace.handle_key(key), ControlFlow::Continue(()));
+        press(&mut workspace, KeyCode::Char('s'));
+        for label in ["Keybindings", "Reset", "Apply"] {
+            let frame = draw(&workspace, 58, 18);
+            click_label(&mut workspace, &frame, label);
+        }
+        assert!(text(&draw(&workspace, 144, 43)).contains("Ctrl+x s"));
+    }
+}
+
+#[test]
+fn space_prefix_leaves_spaces_in_chat_and_help_search() {
+    let profile = tempfile::tempdir().unwrap();
+    let settings = profile
+        .path()
+        .join("library/workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"prefix_key":"Space"}"#).unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    for ch in " ?/Open Settings".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    let help = text(&draw(&workspace, 144, 43));
+    assert!(help.contains("Open Settings"), "{help}");
+    assert!(help.contains("Space s"));
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    for ch in " 1a question with spaces".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    let chat = text(&draw(&workspace, 144, 43));
+    assert!(chat.contains("a question with spaces"), "{chat}");
 }

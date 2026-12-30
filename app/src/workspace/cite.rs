@@ -272,6 +272,10 @@ impl Dialog {
         let next = match event {
             Event::Key(key) => {
                 self.cancel_drag();
+                if self.selection.arm_prefix(key) {
+                    return Action::Stay;
+                }
+
                 if let Some(row) = self.selection.step(self.layout.get_mut(), key, start) {
                     self.copy = CopyState::Idle;
                     self.reveal(row);
