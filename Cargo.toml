@@ -75,7 +75,7 @@ zeroize = "1"
 winapi-util = "0.1.11"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["process", "signal"] }
+nix = { version = "0.32", features = ["process", "signal"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }
 signal-hook = { version = "0.3", default-features = false }
 
@@ -84,7 +84,7 @@ dbus = "0.9"
 dbus-secret-service = { version = "4", features = ["crypto-rust"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.31", features = ["resource", "term"] }
+nix = { version = "0.32", features = ["resource", "term"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
