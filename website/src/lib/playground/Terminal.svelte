@@ -175,7 +175,7 @@
             panes.push('tree');
         }
         panes.push('main');
-        if (reading) {
+        if (reading && w.sidebarVisible) {
             panes.push('side');
         }
         const index = panes.indexOf(w.pane) + step;
@@ -206,13 +206,18 @@
             case 't':
                 w.toggleTree();
                 break;
+            case '0':
+                if (reading) {
+                    w.toggleSidebar();
+                }
+                break;
             case '1':
             case '2':
             case '3':
                 w.showSide(tools[Number(key) - 1]);
                 break;
             case 'm':
-                w.showSide(w.side === 'AI Chat' ? 'Notes' : 'AI Chat');
+                w.showSide(!w.sidebarVisible || w.side === 'AI Chat' ? 'Notes' : 'AI Chat');
                 break;
             case 'c':
             case 'l':
@@ -440,8 +445,15 @@
             >
                 <Plus size={15} />
             </button>
+            <button class="toggle-sidebar" onclick={() => w.toggleSidebar()}>
+                {w.sidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
+            </button>
         </div>
-        <div class="main-pane" tabindex="-1" data-pane="main">
+        <div
+            class={['main-pane', { 'full-reader': reading && !w.sidebarVisible }]}
+            tabindex="-1"
+            data-pane="main"
+        >
             {#if reading}
                 {#key w.activeId}
                     <Reader bind:this={reader} />
@@ -456,7 +468,7 @@
             {/if}
         </div>
         {#if reading}
-            <div class="side-pane" tabindex="-1" data-pane="side">
+            <div hidden={!w.sidebarVisible} class="side-pane" tabindex="-1" data-pane="side">
                 {#key w.activeId}
                     <Side bind:this={side} />
                 {/key}

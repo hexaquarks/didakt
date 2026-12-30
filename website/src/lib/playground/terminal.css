@@ -137,6 +137,19 @@
     grid-column: 2;
 }
 
+.terminal.reading .main-pane.full-reader {
+    grid-column-end: -1;
+}
+
+.terminal .toggle-sidebar {
+    flex: none;
+    margin-left: auto;
+    padding-inline: 6px;
+    height: 100%;
+    color: var(--cyan);
+    background: var(--select);
+}
+
 .terminal .side-pane {
     grid-column: 3;
 }

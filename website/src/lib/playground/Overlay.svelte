@@ -101,6 +101,7 @@
         ['Ctrl-x A', 'About Didakt'],
         ['Ctrl-x n', 'Browse'],
         ['Ctrl-x r / Ctrl-x p', 'Library tree / PDF'],
+        ['prefix 0', 'Show or hide reader sidebar'],
         ['Ctrl-x 1 / Ctrl-x 2 / Ctrl-x 3', 'AI Chat / Notes / Citations'],
         ['Ctrl-x [ / Ctrl-x ]', 'Previous / next tab'],
         ['Ctrl-x w', 'Close tab'],
@@ -130,7 +131,7 @@
     const matches = $derived.by(() => {
         const terms = shortcutQuery.toLowerCase().trim().replaceAll('prefix', 'ctrl-x').split(/\s+/);
         return commands.filter(([key, action]) => {
-            const text = (key + ' ' + action).toLowerCase();
+            const text = (key + ' ' + action).toLowerCase().replaceAll('prefix', 'ctrl-x');
             return terms.every((term) => text.includes(term));
         });
     });
@@ -759,6 +760,9 @@
         <div class="options">
             <button aria-pressed={!w.treeHidden} onclick={() => w.toggleTree()}>
                 Library tree <span>{w.treeHidden ? 'Hidden' : 'Visible'}</span>
+            </button>
+            <button aria-pressed={w.sidebarDefault} onclick={() => w.toggleSidebarDefault()}>
+                Reader sidebar <span>{w.sidebarDefault ? 'Show' : 'Hide'}</span>
             </button>
             <button aria-pressed={w.thumbnails} onclick={() => (w.thumbnails = !w.thumbnails)}>
                 PDF thumbnails <span>{w.thumbnails ? 'On' : 'Off'}</span>

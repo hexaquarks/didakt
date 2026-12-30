@@ -61,6 +61,7 @@ interface Reading {
     left: number;
     back: Destination[];
     forward: Destination[];
+    sidebarVisible?: boolean;
     drawer?: DrawerTab;
     filter: string;
     folded: string[];
@@ -116,6 +117,7 @@ export class Workspace {
     collection = $state<Collection>('Saved papers');
     collectionVisit = $state(0);
     treeHidden = $state(false);
+    sidebarDefault = $state(true);
     thumbnails = $state(true);
     ink = $state<Ink>('Yellow');
     expanded = $state(false);
@@ -214,6 +216,7 @@ export class Workspace {
 
     paper = $derived(paperById(this.activeId));
     reading = $derived(this.readings[this.activeId]);
+    sidebarVisible = $derived(this.reading.sidebarVisible ?? this.sidebarDefault);
     drawerOpen = $derived(this.screen === 'reader' && this.pane !== 'tree' && !!this.reading.drawer);
     selected = $derived(paperById(this.selectedId));
     project = $derived(this.projects[this.projectIndex]);
@@ -249,6 +252,10 @@ export class Workspace {
             this.treeHidden = false;
         }
 
+        if (pane === 'side' && !this.sidebarVisible) {
+            this.reading.sidebarVisible = true;
+        }
+
         this.pane = pane;
         this.focusChange += 1;
     }
@@ -262,6 +269,22 @@ export class Workspace {
         this.status = message;
         const action = id ? message.split(' — ')[0] : message;
         this.history.unshift(activityEntry(action, id, 0, subject));
+    }
+
+    toggleSidebar() {
+        this.reading.sidebarVisible = !this.sidebarVisible;
+        this.focus(this.sidebarVisible ? 'side' : 'main');
+    }
+
+    toggleSidebarDefault() {
+        this.sidebarDefault = !this.sidebarDefault;
+        for (const reading of Object.values(this.readings)) {
+            delete reading.sidebarVisible;
+        }
+
+        if (!this.sidebarDefault && this.pane === 'side') {
+            this.focus('main');
+        }
     }
 
     toggleTree() {
@@ -336,6 +359,7 @@ export class Workspace {
     }
 
     closeTab(id: string) {
+        delete this.readings[id].sidebarVisible;
         const index = this.tabIds.indexOf(id);
         this.tabIds = this.tabIds.filter((tab) => tab !== id);
 

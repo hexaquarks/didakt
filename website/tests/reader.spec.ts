@@ -435,10 +435,29 @@ test('playground keys filter by action or sequence and recover from no matches',
     await search.fill('toolbar');
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Focus the PDF toolbar')).toBeVisible();
+    await search.fill('prefix 0');
+    await expect(dialog.getByText('Show or hide reader sidebar')).toBeVisible();
     await search.fill('missing command');
     await expect(dialog.getByText('No matching shortcuts')).toBeVisible();
     await search.fill('ctrl-x browse');
     await expect(dialog.getByText('Ctrl-x n')).toBeVisible();
     await button(dialog, 'Close dialog').click();
     await expect(search).toBeHidden();
+});
+
+test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ page }) => {
+    await start(page);
+    const sidebar = page.locator('.side-pane');
+    await button(page, 'Hide sidebar').click();
+    await expect(sidebar).toBeHidden();
+    await expect(rendered(page, 4)).toContainText('Figure 1');
+
+    await prefix(page, '2');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.locator('textarea')).toBeFocused();
+
+    await prefix(page, '0');
+    await expect(sidebar).toBeHidden();
+    await button(page, 'Show sidebar').click();
+    await expect(sidebar.locator('textarea')).toBeFocused();
 });
