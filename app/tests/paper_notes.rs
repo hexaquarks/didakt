@@ -6059,3 +6059,31 @@ fn space_prefix_preserves_note_text_and_keyboard_recovery() {
     assert!(screen(&local).contains("Draft kept in All notes"));
     assert_eq!(fs::read_to_string(path).unwrap(), "External Original");
 }
+
+#[test]
+fn space_prefix_leaves_vim_search_and_insert_input_intact() {
+    let profile = Profile::new();
+    let settings = profile.library_dir().join("workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"prefix_key":"Space","input_mode":"vim"}"#).unwrap();
+    let path = profile.notes_path(1);
+    fs::write(&path, "two words").unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    type_text(&mut workspace, " m");
+    wait_for_text(&mut workspace, "VIM NORMAL");
+    assert!(screen(&workspace).contains("Space s"));
+
+    type_text(&mut workspace, "/two words");
+    let search = screen(&workspace);
+    assert!(search.contains("/two words"), "{search}");
+    assert!(search.contains("Ctrl+x s"), "{search}");
+
+    press(&mut workspace, KeyCode::Esc);
+    type_text(&mut workspace, "ia word ");
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("Space s"));
+    assert!(workspace.flush_notes_before_leaving());
+    assert_eq!(fs::read_to_string(path).unwrap(), "a word two words");
+}

@@ -255,25 +255,32 @@ impl Workspace {
             return prefix;
         }
 
-        let in_field = self.library_field_has_focus()
-            || self.queue_search_focused()
-            || self.editing_pdf_search()
-            || self.editing_sections()
-            || (self.discovery_has_focus() && self.discovery.editing_input())
-            || (self.notes_focused() && self.all_notes.typing() && !self.all_notes.editing())
-            || (self.paper_side_has_focus() && !self.notes.visible && !self.showing_citations());
-        let in_editor = (self.paper_side_has_focus() && self.notes.visible)
-            || (self.notes_focused() && self.all_notes.editing())
-            || (self.focus.get() == Focus::Content
-                && self.notebook_screen()
-                && self.notebook.is_editing());
-        let typing = self.editor_input_mode() == super::EditorInputMode::Standard
-            || self.vim_insert_cursor();
-        if in_field || (in_editor && typing) {
-            return prefix.while_typing();
-        }
+        // Vim normal mode can use the configured leader. A pending Vim
+        // command, selection or search owns its next key just like Insert.
+        let standard = self.editor_input_mode() == super::EditorInputMode::Standard;
+        let typing = if self.paper_side_has_focus() {
+            !self.showing_citations()
+                && (!self.notes.visible || standard || self.notes.vim_escape_label().is_some())
+        } else if self.notes_focused() {
+            self.all_notes.typing()
+                && (!self.all_notes.editing()
+                    || standard
+                    || self.all_notes.editor.vim_escape_label().is_some())
+        } else if self.focus.get() == Focus::Content && self.notebook_screen() {
+            self.notebook.is_editing() && (standard || self.notebook.vim_owns_input())
+        } else {
+            self.library_field_has_focus()
+                || self.queue_search_focused()
+                || self.editing_pdf_search()
+                || self.editing_sections()
+                || (self.discovery_has_focus() && self.discovery.editing_input())
+        };
 
-        prefix
+        if typing {
+            prefix.while_typing()
+        } else {
+            prefix
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
