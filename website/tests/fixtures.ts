@@ -1,4 +1,4 @@
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type Download, type Locator, type Page } from '@playwright/test';
 
 export const test = base.extend({
     page: async ({ page, baseURL }, use) => {
@@ -40,6 +40,14 @@ export const test = base.extend({
 });
 
 export { expect };
+
+export async function expectDownloadName(link: Locator, file: Download, name: string) {
+    await expect(link).toHaveAttribute('download', name);
+
+    // Linux WebKit replaces spaces when suggesting a filename for a data URL.
+    const linuxWebKit = process.platform === 'linux' && test.info().project.use.browserName === 'webkit';
+    expect(file.suggestedFilename()).toBe(linuxWebKit ? name.replaceAll(' ', '_') : name);
+}
 
 export function button(root: Page | Locator, name: string | RegExp) {
     return root.getByRole('button', { name, exact: typeof name === 'string' });

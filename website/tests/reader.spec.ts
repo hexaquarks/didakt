@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { answerFor, questions } from '../src/lib/playground/answers';
 import { publishedPapers as papers } from '../src/lib/playground/published';
-import { test, expect, button, prefix, rendered, selectTool, start } from './fixtures';
+import { test, expect, expectDownloadName, button, prefix, rendered, selectTool, start } from './fixtures';
 
 test('read the PDF, change scale, follow a section and search actual page text', async ({ page }) => {
     await start(page);
@@ -417,10 +417,11 @@ test('page links and a Markdown download reflect the latest note', async ({ page
     const links = page.getByRole('group', { name: 'Pages in this note' });
     await expect(links.getByRole('button')).toHaveCount(2);
 
+    const link = page.getByRole('link', { name: 'Export note as Markdown' });
     const download = page.waitForEvent('download');
     await prefix(page, 'e');
     const file = await download;
-    expect(file.suggestedFilename()).toBe('Water displacement.md');
+    await expectDownloadName(link, file, 'Water displacement.md');
     expect(await readFile(await file.path(), 'utf8')).toBe(body);
     await button(links, '[p. 5]').click();
     await expect(page.locator('.count')).toHaveText('5/9');
