@@ -140,9 +140,10 @@ impl WorkspaceLayout {
         }
 
         let paper_open = workspace.browse.is_none() && workspace.active_document().is_some();
+        let show_side = paper_open && workspace.reader_sidebar_visible();
         // Texo keeps chat below the focused upper workspace when columns do not fit.
         if !fits_wide_panes(area) {
-            if !paper_open
+            if !show_side
                 || focus == Focus::Navigation
                 || (workspace.showing_citations() && focus == Focus::Assistant)
             {
@@ -170,7 +171,7 @@ impl WorkspaceLayout {
         }
 
         let visible_sidebar = sidebar_width(body.width, sizes, paper_open);
-        if !paper_open {
+        if !show_side {
             let sidebar = if workspace.wide_tree_visible {
                 visible_sidebar
             } else {

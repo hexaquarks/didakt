@@ -99,6 +99,7 @@ pub(super) struct EditorSettings {
     pub(super) auto_copy: bool,
     pdf_fit: PdfFit,
     chat_level: ExplanationLevel,
+    pub(super) reader_sidebar: bool,
     #[serde(default, deserialize_with = "theme_choice")]
     pub(super) theme: ThemeName,
 }
@@ -114,6 +115,7 @@ impl Default for EditorSettings {
             auto_copy: true,
             pdf_fit: PdfFit::default(),
             chat_level: ExplanationLevel::default(),
+            reader_sidebar: true,
             theme: ThemeName::default(),
         }
     }
@@ -916,11 +918,16 @@ impl Workspace {
             settings.save(path, self.editor_settings)?;
         }
 
-        let updated_theme = EditorSettings {
+        if settings.reader_sidebar != self.editor_settings.reader_sidebar {
+            self.reset_reader_sidebars(settings.reader_sidebar);
+        }
+
+        let display_settings = EditorSettings {
+            reader_sidebar: settings.reader_sidebar,
             theme: settings.theme,
             ..self.editor_settings
         };
-        if settings == updated_theme {
+        if settings == display_settings {
             self.editor_settings = settings;
             return Ok(());
         }

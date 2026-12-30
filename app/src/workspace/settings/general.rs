@@ -8,9 +8,10 @@ use ratatui::{
 use super::{Control, EditorInputMode, PdfFit, SECTION_HEIGHT, SettingsDialog, draw_heading};
 use crate::{scrollbar::ListRows, theme};
 
-const GROUPED_ROW_OFFSETS: [u16; 5] = [2, 3, 6, 7, 8];
-const SPACIOUS_ROW_OFFSETS: [u16; 5] = [2, 4, 8, 10, 12];
-const SPACIOUS_HEIGHT: u16 = 13;
+const GENERAL_HEIGHT: u16 = SECTION_HEIGHT + 1;
+const GROUPED_ROW_OFFSETS: [u16; 6] = [2, 3, 6, 7, 8, 9];
+const SPACIOUS_ROW_OFFSETS: [u16; 6] = [2, 4, 8, 10, 12, 14];
+const SPACIOUS_HEIGHT: u16 = 15;
 // Align both radio columns using the widest pair that fits.
 const RADIO_PREFIX: u16 = 2;
 const RADIO_GAP: u16 = 2;
@@ -31,15 +32,17 @@ pub(super) enum Preference {
     AutoCopy,
     PdfFit,
     ChatLevel,
+    ReaderSidebar,
     Theme,
 }
 
 impl Preference {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::InputMode,
         Self::AutoCopy,
         Self::PdfFit,
         Self::ChatLevel,
+        Self::ReaderSidebar,
         Self::Theme,
     ];
 
@@ -48,7 +51,8 @@ impl Preference {
             Self::InputMode => Control::Row(Self::AutoCopy),
             Self::AutoCopy => Control::Row(Self::PdfFit),
             Self::PdfFit => Control::Row(Self::ChatLevel),
-            Self::ChatLevel => Control::Row(Self::Theme),
+            Self::ChatLevel => Control::Row(Self::ReaderSidebar),
+            Self::ReaderSidebar => Control::Row(Self::Theme),
             Self::Theme => Control::Row(Self::Theme),
         }
     }
@@ -59,7 +63,8 @@ impl Preference {
             Self::AutoCopy => Control::Row(Self::InputMode),
             Self::PdfFit => Control::Row(Self::AutoCopy),
             Self::ChatLevel => Control::Row(Self::PdfFit),
-            Self::Theme => Control::Row(Self::ChatLevel),
+            Self::ReaderSidebar => Control::Row(Self::ChatLevel),
+            Self::Theme => Control::Row(Self::ReaderSidebar),
         }
     }
 
@@ -73,6 +78,8 @@ impl Preference {
             (Self::AutoCopy, true) => "Auto-copy",
             (Self::PdfFit, true) => "PDF",
             (Self::ChatLevel, true) => "Level",
+            (Self::ReaderSidebar, false) => "Reader sidebar",
+            (Self::ReaderSidebar, true) => "Sidebar",
             (Self::Theme, _) => "Theme",
         }
     }
@@ -115,6 +122,7 @@ impl SettingsDialog {
                     draft.chat_level = draft.chat_level.step(right);
                 }
             }
+            Preference::ReaderSidebar => draft.reader_sidebar = !right,
             Preference::Theme => {}
         }
     }
@@ -133,6 +141,7 @@ impl SettingsDialog {
                 };
             }
             Preference::ChatLevel => draft.chat_level = draft.chat_level.step(forward),
+            Preference::ReaderSidebar => draft.reader_sidebar = !draft.reader_sidebar,
             Preference::Theme => self.picker = Some(super::ThemePicker::new(draft.theme)),
         }
     }
@@ -150,6 +159,7 @@ impl SettingsDialog {
             Preference::AutoCopy => (["On", "Off"], draft.auto_copy),
             Preference::PdfFit => (["Fit width", "Fit page"], draft.pdf_fit == PdfFit::Width),
             Preference::ChatLevel => return stepper(area, draft.chat_level.label()),
+            Preference::ReaderSidebar => (["Show", "Hide"], draft.reader_sidebar),
             Preference::Theme => {
                 let label = draft.theme.label();
                 let width = area.width.min(FIT_WIDTH);
@@ -170,7 +180,9 @@ impl SettingsDialog {
 
         let second_column = if area.width >= FIT_WIDTH {
             FIT_COLUMN
-        } else if area.width >= MODE_WIDTH && preference != Preference::PdfFit {
+        } else if area.width >= MODE_WIDTH
+            && !matches!(preference, Preference::PdfFit | Preference::ReaderSidebar)
+        {
             MODE_COLUMN
         } else {
             let current = if first_selected { labels[0] } else { labels[1] };
@@ -239,7 +251,7 @@ impl SettingsDialog {
             let preference = Preference::ALL[index];
             let y = if body.height >= SPACIOUS_HEIGHT {
                 body.y + SPACIOUS_ROW_OFFSETS[index]
-            } else if body.height >= SECTION_HEIGHT {
+            } else if body.height >= GENERAL_HEIGHT {
                 body.y + GROUPED_ROW_OFFSETS[index]
             } else {
                 body.y + offset as u16
@@ -302,7 +314,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn draw_general(&self, frame: &mut Frame, content: Rect) {
-        if content.height >= SECTION_HEIGHT {
+        if content.height >= GENERAL_HEIGHT {
             let offsets = if content.height >= SPACIOUS_HEIGHT {
                 SPACIOUS_ROW_OFFSETS
             } else {
@@ -339,9 +351,13 @@ impl SettingsDialog {
         for row in rows {
             let focused = self.focus == Control::Row(row.preference);
             let pointer = if focused { theme::LIST_POINTER } else { " " };
-            // At the first width that fits both modes, only Auto-copy text needs shortening.
+            // At the first width that fits both modes, shorten the two longest labels.
             let compact = row.area.width < FULL_WIDTH
-                || (row.area.width == FULL_WIDTH && row.preference == Preference::AutoCopy);
+                || (row.area.width == FULL_WIDTH
+                    && matches!(
+                        row.preference,
+                        Preference::AutoCopy | Preference::ReaderSidebar
+                    ));
             let label = row.preference.label(compact);
 
             if focused {

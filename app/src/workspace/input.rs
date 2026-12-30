@@ -715,10 +715,13 @@ impl Workspace {
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
+            '0' => self.toggle_reader_sidebar(),
             '1' => self.select_paper_side(paper_side::PaperSideMode::Chat),
             '2' => self.select_paper_side(paper_side::PaperSideMode::Notes),
             '3' => self.select_paper_side(paper_side::PaperSideMode::Citations),
-            'm' if self.notes.visible => self.select_paper_side(paper_side::PaperSideMode::Chat),
+            'm' if self.notes.visible && self.reader_sidebar_visible() => {
+                self.select_paper_side(paper_side::PaperSideMode::Chat)
+            }
             'm' => self.select_paper_side(paper_side::PaperSideMode::Notes),
             'p' => self.focus_pane(Focus::Content),
             'n' => self.show_discovery(),

@@ -87,6 +87,7 @@ pub(super) struct Reader {
     pub(super) restoring: bool,
     pub(super) original_page: bool,
     pub(super) focus_notes_on_open: bool,
+    pub(super) sidebar_override: Option<bool>,
     pub(super) opened_at: Option<time::OffsetDateTime>,
     state: LoadState,
     purpose: ReaderPurpose,
@@ -221,6 +222,7 @@ impl Reader {
             restoring: false,
             original_page: false,
             focus_notes_on_open: false,
+            sidebar_override: None,
         }
     }
 

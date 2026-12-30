@@ -40,6 +40,10 @@ impl Workspace {
             return;
         }
 
+        if focus == Focus::Assistant && !self.reader_sidebar_visible() {
+            self.reveal_reader_sidebar();
+        }
+
         let previous = self.focus.get();
         if focus == previous {
             return;
@@ -82,7 +86,9 @@ impl Workspace {
         let mut focus = neighbor(self.focus.get());
         while (focus == Focus::Navigation && !self.wide_tree_visible)
             || (focus == Focus::Assistant
-                && (self.browse.is_some() || self.active_document().is_none()))
+                && (self.browse.is_some()
+                    || self.active_document().is_none()
+                    || !self.reader_sidebar_visible()))
         {
             focus = neighbor(focus);
         }

@@ -569,3 +569,42 @@ fn session_keeps_one_copy_of_a_repeated_tab_even_after_an_immediate_quit() {
     assert_eq!(app.tabs.order.len(), 1);
     assert_eq!(app.active_document().unwrap().0.id, paper.id);
 }
+
+#[test]
+fn reader_sidebar_override_belongs_to_one_tab_and_expires_on_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let first = cached(root, 1);
+    let second = cached(root, 2);
+    let mut app = launch(root);
+    app.open_discovery_result(first.clone());
+    wait_for(&mut app, |app| app.active_document().is_some());
+
+    app.focus_pane(Focus::Assistant);
+    app.toggle_workspace_expansion();
+    let mut settings = app.editor_settings;
+    settings.reader_sidebar = false;
+    app.apply_settings(settings).unwrap();
+    assert!(app.focus.get() == Focus::Content);
+    assert!(app.zoom.is_none());
+
+    app.toggle_reader_sidebar();
+    assert!(app.reader_sidebar_visible());
+    app.open(second);
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert!(!app.reader_sidebar_visible());
+
+    app.tab_command('[');
+    assert_eq!(app.active_document().unwrap().0.id, first.id);
+    assert!(app.reader_sidebar_visible());
+    assert!(app.focus.get() == Focus::Assistant);
+    app.toggle_workspace_expansion();
+    quit(app);
+
+    let mut restored = launch(root);
+    wait_for(&mut restored, |app| app.active_document().is_some());
+    assert!(!restored.reader_sidebar_visible());
+    assert!(restored.focus.get() == Focus::Content);
+    assert!(restored.last_work_pane == Focus::Content);
+    assert!(restored.zoom.is_none());
+}

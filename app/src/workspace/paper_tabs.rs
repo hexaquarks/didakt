@@ -213,6 +213,19 @@ impl Tabs {
 }
 
 impl Workspace {
+    pub(super) fn reset_reader_sidebars(&mut self, visible: bool) {
+        for tab in self.tabs.parked.values_mut() {
+            tab.reader.sidebar_override = None;
+        }
+
+        if let Some(reader) = &mut self.reader {
+            reader.sidebar_override = None;
+            if !visible {
+                self.leave_reader_sidebar();
+            }
+        }
+    }
+
     // Call only after the normal note flush gate. Browse and notebook return addresses
     // refer to an edition, so closing it cannot resurrect a second copy of its editor.
     pub(super) fn park_reader(&mut self) -> Option<PaperId> {
@@ -473,6 +486,7 @@ impl Workspace {
         self.resume_tab(id);
         self.focus.set(focus);
         self.last_work_pane = focus;
+        self.reconcile_reader_sidebar();
         self.load_reader_chat(false);
     }
 
@@ -723,6 +737,21 @@ fn insertion_gap(
 }
 
 impl Workspace {
+    fn sidebar_toggle(&self, area: Rect, new_tab: Rect) -> Rect {
+        if self.browse.is_some() || self.active_document().is_none() || new_tab.is_empty() {
+            return Rect::default();
+        }
+
+        // Keep the entire tab strip available for titles, pins and drag destinations.
+        let width = self.sidebar_label().len() as u16;
+        let x = area.right().saturating_sub(width);
+        if x <= new_tab.right() {
+            return Rect::default();
+        }
+
+        Rect::new(x, area.y, width, 1)
+    }
+
     pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
         self.tabs.hovered.set(None);
         let selected = self.active_tab();
@@ -735,6 +764,7 @@ impl Workspace {
         let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
 
         let strip = tab_strip(area, order, active);
+        self.draw_sidebar_toggle(frame, self.sidebar_toggle(area, strip.new_tab));
         for (index, rect, label) in strip.tabs {
             let (fill, title) = if Some(index) == selected {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
@@ -889,6 +919,13 @@ impl Workspace {
             MouseEventKind::ScrollDown => self.tab_command(']'),
             MouseEventKind::Down(button) => {
                 let strip = tab_strip(area, &self.tabs.order, active);
+                if button == MouseButton::Left
+                    && self.sidebar_toggle(area, strip.new_tab).contains(point)
+                {
+                    self.toggle_reader_sidebar();
+                    return true;
+                }
+
                 if button == MouseButton::Left && strip.new_tab.contains(point) {
                     self.show_discovery();
                     return true;

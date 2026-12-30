@@ -4,6 +4,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use super::Focus;
 use crate::theme;
 
 fn separator(area: Rect) -> &'static str {
@@ -91,5 +92,87 @@ impl super::Workspace {
 
     pub(super) fn showing_citations(&self) -> bool {
         self.paper_side_mode() == PaperSideMode::Citations
+    }
+}
+
+impl super::Workspace {
+    pub(super) fn reader_sidebar_visible(&self) -> bool {
+        self.reader
+            .as_ref()
+            .and_then(|reader| reader.sidebar_override)
+            .unwrap_or(self.editor_settings.reader_sidebar)
+    }
+
+    pub(super) fn reveal_reader_sidebar(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.sidebar_override = Some(true);
+        }
+    }
+
+    pub(super) fn reconcile_reader_sidebar(&mut self) {
+        if self.reader.is_some() && !self.reader_sidebar_visible() {
+            self.leave_reader_sidebar();
+        }
+    }
+
+    pub(super) fn leave_reader_sidebar(&mut self) {
+        self.pane_drag = None;
+        self.citations.cancel_drag();
+        self.assistant.cancel_list_drag();
+
+        if self.focus.get() == Focus::Assistant {
+            self.focus_pane(Focus::Content);
+        }
+        if self.last_work_pane == Focus::Assistant {
+            self.last_work_pane = Focus::Content;
+        }
+        if self.zoom == Some(Focus::Assistant) {
+            self.zoom = None;
+        }
+    }
+
+    pub(super) fn toggle_reader_sidebar(&mut self) {
+        if self.browse.is_some() || self.active_document().is_none() {
+            return;
+        }
+
+        if !self.sidebar_shown() {
+            self.pane_drag = None;
+            self.zoom = None;
+            self.reveal_reader_sidebar();
+            self.focus_pane(Focus::Assistant);
+        } else {
+            if let Some(reader) = &mut self.reader {
+                reader.sidebar_override = Some(false);
+            }
+            self.leave_reader_sidebar();
+        }
+    }
+
+    fn sidebar_shown(&self) -> bool {
+        self.reader_sidebar_visible() && self.zoom != Some(Focus::Content)
+    }
+
+    pub(super) fn sidebar_label(&self) -> &'static str {
+        if self.sidebar_shown() {
+            " Hide sidebar "
+        } else {
+            " Show sidebar "
+        }
+    }
+
+    pub(super) fn draw_sidebar_toggle(&self, frame: &mut Frame, area: Rect) {
+        if area.is_empty() {
+            return;
+        }
+
+        let style = ratatui::style::Style::new()
+            .fg(theme::ACCENT)
+            .bg(theme::RAISED_BUTTON)
+            .bold();
+        frame.render_widget(Line::styled(self.sidebar_label(), style), area);
+        if !self.overlay_open() {
+            self.hover.borrow().paint(frame, area);
+        }
     }
 }

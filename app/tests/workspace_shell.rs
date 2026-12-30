@@ -1023,7 +1023,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 fn open_theme_picker(workspace: &mut Workspace) {
     prefix(workspace, 's');
     press(workspace, KeyCode::Tab);
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Enter);
@@ -1251,6 +1251,8 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     assert!(text(&draw(&workspace, 60, 18)).contains("‹ Advanced ›"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Down);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Reader sidebar"));
     press(&mut workspace, KeyCode::Down);
     assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
     press(&mut workspace, KeyCode::Tab);
@@ -1507,6 +1509,7 @@ fn settings_content_stops_at_the_first_and_last_controls() {
             (KeyCode::Char('j'), "Open PDFs at"),
             (KeyCode::Char('j'), "Chat level"),
             (KeyCode::Left, "Chat level"),
+            (KeyCode::Char('j'), "Reader sidebar"),
             (KeyCode::Char('j'), "Theme"),
             (KeyCode::Right, "Theme"),
             (KeyCode::Char('j'), "Theme"),
@@ -1619,9 +1622,10 @@ fn settings_marks_only_the_focused_general_row() {
         "Auto-copy text",
         "Open PDFs at",
         "Chat level",
+        "Reader sidebar",
         "Theme",
     ];
-    let compact = ["Mode", "Auto-copy", "PDF", "Level", "Theme"];
+    let compact = ["Mode", "Auto-copy", "PDF", "Level", "Sidebar", "Theme"];
 
     for (width, height, labels) in [(144, 43, desktop), (28, 6, compact)] {
         let mut workspace = Workspace::default();
@@ -3464,4 +3468,29 @@ fn parity_pdf_footer_focuses_the_toolbar_and_fit_actions_match_keys() {
         click_label(&mut workspace, &actions, command);
         assert_eq!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
     }
+}
+
+#[test]
+fn reader_sidebar_defaults_to_show_and_only_apply_changes_the_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+
+    let mut workspace = open();
+    for action in ["Cancel", "Apply"] {
+        prefix(&mut workspace, 's');
+        let menu = draw(&workspace, 144, 43);
+        assert!(text(&menu).contains("● Show"));
+        click_label(&mut workspace, &menu, "○ Hide");
+
+        let staged = draw(&workspace, 144, 43);
+        assert!(text(&staged).contains("● Hide"));
+        click_label(&mut workspace, &staged, action);
+    }
+    drop(workspace);
+
+    let mut restored = open();
+    prefix(&mut restored, 's');
+    assert!(text(&draw(&restored, 144, 43)).contains("● Hide"));
 }

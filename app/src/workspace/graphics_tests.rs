@@ -4268,3 +4268,55 @@ fn escape_dismisses_viewer_notice_before_leaving_reader() {
     assert!(!screen.contains("PDF graphics unavailable"));
     assert!(screen.contains("Open in PDF viewer"));
 }
+
+#[test]
+fn reader_sidebar_reclaims_the_split_and_restores_the_focused_tool() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    let command = |workspace: &mut Workspace, key| {
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        press(workspace, KeyCode::Char(key));
+    };
+
+    press(&mut workspace, KeyCode::Char('+'));
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    let anchor = workspace.active_document().unwrap().2;
+    let original = workspace.workspace_layout(screen);
+    assert!(!original.chat.is_empty());
+
+    command(&mut workspace, '2');
+    assert!(workspace.notes.visible);
+    mouse(
+        &mut workspace,
+        Position::new(original.tabs.right() - 4, original.tabs.y),
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.focus.get() == super::Focus::Content);
+    assert!(wait_for_pdf(&mut workspace).contains("Show sidebar"));
+
+    let hidden = workspace.workspace_layout(screen);
+    assert_eq!(hidden.tree, original.tree);
+    assert_eq!(hidden.paper.right(), original.chat.right());
+    assert!(hidden.chat.is_empty());
+    assert_eq!(workspace.active_document().unwrap().2, anchor);
+
+    workspace.cycle_pane(false);
+    assert!(workspace.focus.get() == super::Focus::Navigation);
+    command(&mut workspace, '0');
+    assert!(workspace.focus.get() == super::Focus::Assistant);
+    assert!(workspace.notes.visible);
+    assert_eq!(workspace.workspace_layout(screen).chat, original.chat);
+    assert!(wait_for_pdf(&mut workspace).contains("Hide sidebar"));
+
+    for key in ['1', '2', '3'] {
+        command(&mut workspace, '0');
+        assert!(workspace.workspace_layout(screen).chat.is_empty());
+        command(&mut workspace, key);
+        assert!(workspace.focus.get() == super::Focus::Assistant);
+        assert_eq!(workspace.notes.visible, key == '2');
+        assert_eq!(workspace.showing_citations(), key == '3');
+    }
+}
