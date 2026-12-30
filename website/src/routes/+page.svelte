@@ -89,7 +89,13 @@
         </div>
     </div>
     <svg class="raven" viewBox="-6 42 408 408" aria-hidden="true">
+        <!-- Match the eye in didakt-dark.svg after its translate and scale. -->
+        <mask id="hero-raven-eye-cutout">
+            <rect width="1976" height="460" fill="white" />
+            <circle cx="188.76" cy="277.96" r="10" fill="black" />
+        </mask>
         <image href={wordmark} width="1976" height="460" />
+        <circle class="raven-eye" cx="188.76" cy="277.96" r="8.36" fill="#00efb5" />
     </svg>
 </section>
 
@@ -275,6 +281,50 @@
         max-width: 310px;
         margin: 0 7% 0 2%;
         overflow: hidden;
+    }
+
+    .raven-eye {
+        display: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .raven image {
+            mask: url('#hero-raven-eye-cutout');
+        }
+
+        .raven-eye {
+            display: block;
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: raven-eye-motion 5s ease-in-out infinite;
+        }
+    }
+
+    @keyframes raven-eye-motion {
+        0%,
+        10%,
+        27%,
+        34%,
+        51%,
+        60%,
+        65%,
+        100% {
+            transform: none;
+        }
+
+        14%,
+        23% {
+            transform: translateX(-10px);
+        }
+
+        38%,
+        47% {
+            transform: translateX(11px);
+        }
+
+        62% {
+            transform: scaleY(0);
+        }
     }
 
     .playground {
