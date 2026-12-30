@@ -964,25 +964,21 @@ impl SettingsDialog {
             return;
         }
 
-        let (x, pointer) = if area.x == layout.dialog.x + 1
-            && self.focus == Control::Sidebar
-            && self.section == Section::General
+        // A flush menu label has only its highlight. Keep the border intact.
+        if area.x <= layout.dialog.x + 1 {
+            return;
+        }
+
+        // Tight horizontal menus can have just one cell between labels.
+        let spaced = area.x - 2;
+        let x = if spaced > layout.dialog.x && frame.buffer_mut()[(spaced, area.y)].symbol() == " "
         {
-            (area.right(), "❮")
+            spaced
         } else {
-            // Tight horizontal menus can have just one cell between labels.
-            let spaced = area.x.saturating_sub(2);
-            let x = if spaced > layout.dialog.x
-                && frame.buffer_mut()[(spaced, area.y)].symbol() == " "
-            {
-                spaced
-            } else {
-                area.x.saturating_sub(1)
-            };
-            (x, theme::LIST_POINTER)
+            area.x - 1
         };
         let marker = Rect::new(x, area.y, 1, 1);
-        frame.render_widget(Line::raw(pointer), marker);
+        frame.render_widget(Line::raw(theme::LIST_POINTER), marker);
     }
 }
 

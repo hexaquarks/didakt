@@ -1796,12 +1796,12 @@ fn narrow_settings_keep_section_labels_and_borders_intact() {
                 assert_eq!(screen[(width - 1, row)].symbol(), "│");
             }
 
-            if crossterm::style::Colored::ansi_color_disabled_memoized() {
-                let marker = if width == 36 && focused == "General" {
-                    "General❮".to_owned()
-                } else {
-                    format!("❯{focused}")
-                };
+            if width == 36 && focused == "General" {
+                assert!(!text(&screen).contains(['❮', '❯']));
+                let cell = &screen[label_location(&screen, focused)];
+                assert!(cell.modifier.contains(Modifier::BOLD));
+            } else {
+                let marker = format!("❯{focused}");
                 let spaced = format!("❯ {focused}");
                 assert!(
                     text(&screen).contains(&marker) || text(&screen).contains(&spaced),
