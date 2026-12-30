@@ -6,7 +6,6 @@ export const releases = [
         highlights: [
             {
                 topic: 'Search ten sources',
-                href: '/docs/#providers',
                 text: 'including DOAJ, HAL, PsyArXiv, OSTI, the World Bank, eLife and USGS.'
             },
             {
@@ -37,7 +36,6 @@ export const releases = [
             },
             {
                 topic: 'Try the playground',
-                href: '/#playground',
                 text: 'to read a sample paper, follow citations and take notes in your browser.'
             }
         ]
@@ -49,7 +47,6 @@ export const releases = [
         highlights: [
             {
                 topic: 'Reorder tabs',
-                href: '/docs/#read',
                 text: 'by keyboard or drag. Back and Forward retrace jumps within a paper.'
             },
             {
@@ -70,7 +67,6 @@ export const releases = [
             },
             {
                 topic: 'Discuss a paper',
-                href: '/docs/#chat',
                 text: 'with GitHub Copilot, Gemini, DeepSeek or a local Ollama model. Select reply text to copy it.'
             }
         ]
@@ -82,7 +78,6 @@ export const releases = [
         highlights: [
             {
                 topic: 'Browse 26 fields',
-                href: '/docs/#browse',
                 text: 'and 250 subfields. Filter by date or check Trending in supported arXiv subjects.'
             },
             {
@@ -114,12 +109,10 @@ export const releases = [
             },
             {
                 topic: 'Build a reading queue',
-                href: '/docs/#library',
                 text: 'and track how many pages you’ve read. Resume saved PDFs where you left off, even offline.'
             },
             {
                 topic: 'Write Markdown notes',
-                href: '/docs/#notes',
                 text: 'beside a paper, link to PDF pages and edit with optional Vim controls.'
             },
             {
