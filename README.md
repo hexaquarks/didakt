@@ -17,7 +17,7 @@ A terminal workspace for finding, reading and organizing research papers from mu
 **[Visit web playground ↗](https://didakt.vercel.app/#playground)**
 
 <p align="center">
-  <img src="docs/assets/didakt-demo.png" width="1000" alt="Didakt showing the reading queue, new editions, followed subjects and projects, three paper tabs, and a highlighted page of The Harness Effect beside a sample chat with PDF citations and an unsent question." />
+  <img src="docs/assets/didakt-demo.png" width="1000" alt="Didakt showing black hole images from the M87 paper alongside an AI Chat explanation of Figure 4 with page citations." />
 </p>
 
 ## Features
