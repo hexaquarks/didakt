@@ -1690,6 +1690,9 @@ fn settings_keep_the_same_frame_across_all_sections() {
 
     for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
         let mut workspace = Workspace::default();
+        // Resolve the idle inbox badge before comparing frames across Settings sections.
+        workspace.poll();
+
         prefix(&mut workspace, 's');
         let editor = draw(&workspace, width, height);
 

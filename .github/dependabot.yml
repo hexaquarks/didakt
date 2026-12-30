@@ -17,6 +17,8 @@ updates:
           - version-update:semver-patch
     groups:
       cargo-minor-and-patch:
+        # Review editor updates separately after 0.9.5 broke carets at wrap boundaries.
+        exclude-patterns: [ratatui-textarea]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
