@@ -1905,10 +1905,10 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     });
 
     press(&mut workspace, KeyCode::Enter);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "1/3");
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "1 / 3");
     workspace.record_pdf_presentation();
     press(&mut workspace, KeyCode::Right);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2/3");
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
     workspace.record_pdf_presentation();
 
     // Reopen from Saved once to wait for the local write's acknowledgement.
@@ -1917,7 +1917,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
         screen.contains("Resume p. 2")
     });
     press(&mut workspace, KeyCode::Enter);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2/3");
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
     workspace.record_pdf_presentation();
 
     let latest = ReadingPosition {
@@ -1931,7 +1931,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     assert!(render_at(&workspace, wide.width, wide.height).contains("Retry"));
     press(&mut workspace, KeyCode::Char('r'));
     wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("2/3") && screen.contains("Retry")
+        screen.contains("2 / 3") && screen.contains("Retry")
     });
     workspace.record_pdf_presentation();
 
@@ -4182,6 +4182,41 @@ fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
 }
 
 #[test]
+fn paper_tabs_keep_the_sidebar_toggle_and_plus_separate_during_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for version in 1..=15 {
+        workspace.open(profile.paper("Long repeated title", version));
+    }
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    for (width, height, top) in [(144, 43, 1), (58, 18, 0), (36, 14, 0)] {
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, top, width, 1);
+        let plus = label_in(&workspace, screen, row, "+");
+        let active = label_in(&workspace, screen, row, "15  L");
+        let shown = render_at(&workspace, width, height).contains("Hide sidebar");
+        let labels = if shown {
+            ["Hide sidebar", "Show sidebar"]
+        } else {
+            ["Show sidebar", "Hide sidebar"]
+        };
+
+        for label in labels {
+            let toggle = label_in(&workspace, screen, row, label);
+            assert!(active.x < plus.x && plus.x + 1 < toggle.x);
+            click(&mut workspace, screen, toggle);
+            assert_eq!(label_in(&workspace, screen, row, "+"), plus);
+            assert_eq!(
+                workspace.active_document().unwrap().0.id,
+                TestProfile::paper_id(15)
+            );
+        }
+        label_in(&workspace, screen, row, labels[0]);
+    }
+}
+
+#[test]
 fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
@@ -4190,7 +4225,7 @@ fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
     }
     wait_for_page(&mut workspace, PAGE_ONE);
 
-    let screen = Rect::new(0, 0, 36, 14);
+    let screen = Rect::new(0, 0, 51, 14);
     let row = Rect::new(0, 0, screen.width, 1);
     let fourth = label_in(&workspace, screen, row, "4  L");
     let plus = label_in(&workspace, screen, row, "+");
@@ -4394,7 +4429,7 @@ fn paper_tabs_clamp_the_menu_below_a_wide_title_near_the_screen_edge() {
         tab_shortcut(&mut workspace, 'P');
     }
 
-    let screen = Rect::new(0, 0, 76, 27);
+    let screen = Rect::new(0, 0, 91, 27);
     let last = Rect::new(60, 0, 16, 1);
     let pin = label_in(&workspace, screen, last, "📌");
     let row = Rect::new(0, 0, screen.width, 1);
@@ -4717,6 +4752,7 @@ fn paper_tabs_keep_drag_and_keyboard_moves_within_each_pin_group() {
     let compact = render_at(&workspace, 24, 14);
     let strip = compact.lines().next().unwrap();
     assert!(strip.contains("3  Ast") && strip.contains('📌'), "{strip}");
+    assert!(strip.contains("Show"), "{strip}");
     tab_shortcut(&mut workspace, 'P');
     tab_shortcut(&mut workspace, 'w');
     assert_eq!(workspace.active_document().unwrap().0.title, "Birch");
@@ -4845,7 +4881,7 @@ fn paper_tabs_drag_uses_visible_overflow_indices_and_truncated_labels() {
     }
     wait_for_page(&mut workspace, PAGE_ONE);
 
-    let screen = Rect::new(0, 0, 36, 14);
+    let screen = Rect::new(0, 0, 51, 14);
     let row = Rect::new(0, 0, screen.width, 1);
     let fourth = label_in(&workspace, screen, row, "4  A");
     let sixth = label_in(&workspace, screen, row, "6  A");

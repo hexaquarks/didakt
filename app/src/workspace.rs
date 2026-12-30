@@ -39,6 +39,7 @@ pub mod research;
 mod settings;
 mod shortcut_help;
 mod sidebar;
+mod slide;
 mod source_picker;
 mod terminal_icons;
 mod text;
@@ -345,7 +346,8 @@ impl Workspace {
 
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
-            reader.pages.borrow().pending()
+            reader.sidebar_slide.is_some()
+                || reader.pages.borrow().pending()
                 || reader
                     .search
                     .borrow()
@@ -509,7 +511,19 @@ impl Workspace {
         self.graphics
             .get_mut()
             .open_highlights(self.library_directory.as_deref(), &reader.paper.id);
+        // A page link can carry a live note editor even when Back leads to Saved.
+        let continuing_note = self.notes.draft_id().as_ref() == Some(&reader.paper.id);
         self.reader = Some(reader);
+
+        if let Some(tab) = self.editor_settings.sidebar_tab
+            && !continuing_note
+            && !matches!(
+                self.reader_origin,
+                Some(ReaderOrigin::AllNotes | ReaderOrigin::Note(_))
+            )
+        {
+            self.set_paper_side(tab);
+        }
         self.focus_pane(Focus::Content);
     }
 
@@ -673,10 +687,16 @@ impl Workspace {
 
         let citation_changed = self.poll_citation();
         let sources_changed = self.poll_sources();
-        let sections_changed = self
-            .reader
-            .as_mut()
-            .is_some_and(|reader| reader.pages.get_mut().poll());
+        let sections_changed = self.reader.as_mut().is_some_and(|reader| {
+            let sliding = reader.sidebar_slide.is_some();
+            if reader
+                .sidebar_slide
+                .is_some_and(|(_, slide)| slide.finished())
+            {
+                reader.sidebar_slide = None;
+            }
+            reader.pages.get_mut().poll() || sliding
+        });
         let index_changed = self.poll_reader_citations();
         let search_changed = self
             .reader

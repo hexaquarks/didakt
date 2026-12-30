@@ -5,6 +5,7 @@
         Bookmark,
         ChevronDown,
         ChevronUp,
+        ChevronsLeft,
         Info,
         Minus,
         PanelLeft,
@@ -23,6 +24,7 @@
     import PassageActions from './PassageActions.svelte';
     import PdfPage from './PdfPage.svelte';
 
+    let { sidebarShown }: { sidebarShown: boolean } = $props();
     const w = useWorkspace();
     const paper = w.paper;
     const reading = w.reading;
@@ -750,6 +752,16 @@
                     {/each}
                 </div>
             </div>
+            {#if !sidebarShown}
+                <button
+                    class="open-sidebar"
+                    aria-label="Open reader sidebar"
+                    title="Show sidebar"
+                    onclick={() => w.openSidebar()}
+                >
+                    <ChevronsLeft size={16} />
+                </button>
+            {/if}
         </div>
     {/if}
 
@@ -922,6 +934,14 @@
         width: var(--rail);
         align-self: start;
         min-height: 32px;
+    }
+
+    .open-sidebar {
+        align-self: center;
+        flex: none;
+        width: 24px;
+        min-height: 32px;
+        color: var(--cyan);
     }
 
     .pdf-scroll {

@@ -166,6 +166,7 @@ impl Workspace {
         self.focus.set(origin.focus);
         self.last_work_pane = origin.last_work_pane;
         self.zoom = origin.zoom;
+        self.reconcile_reader_sidebar();
         if let Some((sidebar, tree_visible)) = origin.sidebar {
             self.wide_tree_visible = tree_visible;
             self.sidebar

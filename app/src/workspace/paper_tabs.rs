@@ -213,6 +213,19 @@ impl Tabs {
 }
 
 impl Workspace {
+    pub(super) fn reset_reader_sidebars(&mut self, visible: bool) {
+        for tab in self.tabs.parked.values_mut() {
+            tab.reader.sidebar_override = None;
+        }
+
+        if let Some(reader) = &mut self.reader {
+            reader.sidebar_override = None;
+            if !visible {
+                self.leave_reader_sidebar();
+            }
+        }
+    }
+
     // Call only after the normal note flush gate. Browse and notebook return addresses
     // refer to an edition, so closing it cannot resurrect a second copy of its editor.
     pub(super) fn park_reader(&mut self) -> Option<PaperId> {
@@ -225,6 +238,7 @@ impl Workspace {
         let mut reader = self.reader.take()?;
         self.cancel_reader_citations();
         reader.leave_pages();
+        reader.sidebar_slide = None;
         let id = reader.paper.id.clone();
 
         // Switching or closing a tab can bypass the normal citation return.
@@ -473,6 +487,7 @@ impl Workspace {
         self.resume_tab(id);
         self.focus.set(focus);
         self.last_work_pane = focus;
+        self.reconcile_reader_sidebar();
         self.load_reader_chat(false);
     }
 
@@ -608,6 +623,9 @@ const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
+// One title cell, its close control and the new-paper button.
+const MIN_STRIP_WIDTH: u16 = TAB_PADDING + 1 + NEW_TAB_GAP + NEW_TAB_WIDTH;
+
 fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     let title = &order[index].title;
     let duplicate = order
@@ -639,7 +657,7 @@ fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
     }
 
     // Keep room for at least one title cell beside the button.
-    let show_button = area.width >= TAB_PADDING + 1 + NEW_TAB_GAP + NEW_TAB_WIDTH;
+    let show_button = area.width >= MIN_STRIP_WIDTH;
     let available = if show_button {
         area.width - NEW_TAB_GAP - NEW_TAB_WIDTH
     } else {
@@ -698,7 +716,7 @@ fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
 fn insertion_gap(
     area: Rect,
     order: &[Tab],
-    active: usize,
+    strip: &TabStrip,
     point: Position,
     from: usize,
 ) -> Option<(usize, u16)> {
@@ -708,7 +726,7 @@ fn insertion_gap(
 
     // Only show drop positions within the dragged tab's group.
     let mut trailing = None;
-    for (index, rect, _) in tab_strip(area, order, active).tabs {
+    for &(index, rect, _) in &strip.tabs {
         if order[index].pinned != order[from].pinned {
             continue;
         }
@@ -723,7 +741,31 @@ fn insertion_gap(
 }
 
 impl Workspace {
-    pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
+    // Reserve the toggle before deciding which titles fit. Drawing, dragging,
+    // menu anchors and clicks must all use the same overflow window.
+    fn tab_areas(&self, mut area: Rect) -> (Rect, Rect) {
+        if self.browse.is_some() || self.active_document().is_none() {
+            return (area, Rect::default());
+        }
+
+        let reserved = MIN_TAB_WIDTH + NEW_TAB_GAP + NEW_TAB_WIDTH + NEW_TAB_GAP;
+        let width = if area.width >= reserved + super::paper_side::TOGGLE_WIDTH {
+            super::paper_side::TOGGLE_WIDTH
+        } else if area.width
+            >= MIN_STRIP_WIDTH + NEW_TAB_GAP + super::paper_side::SHORT_TOGGLE_WIDTH
+        {
+            super::paper_side::SHORT_TOGGLE_WIDTH
+        } else {
+            return (area, Rect::default());
+        };
+
+        let toggle = Rect::new(area.right() - width, area.y, width, 1);
+        area.width -= width + NEW_TAB_GAP;
+        (area, toggle)
+    }
+
+    pub(super) fn draw_tabs(&self, frame: &mut Frame, layout: &super::view::WorkspaceLayout) {
+        let (area, toggle) = self.tab_areas(layout.tabs);
         self.tabs.hovered.set(None);
         let selected = self.active_tab();
         let active = selected.unwrap_or_default();
@@ -735,7 +777,9 @@ impl Workspace {
         let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
 
         let strip = tab_strip(area, order, active);
-        for (index, rect, label) in strip.tabs {
+        self.draw_sidebar_toggle(frame, toggle, !layout.chat.is_empty());
+
+        for &(index, rect, ref label) in &strip.tabs {
             let (fill, title) = if Some(index) == selected {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
             } else {
@@ -749,7 +793,7 @@ impl Workspace {
             };
 
             let available = rect.width.saturating_sub(TAB_PADDING);
-            let text = super::text::truncate(&label, usize::from(available));
+            let text = super::text::truncate(label, usize::from(available));
             frame.render_widget(Clear, rect);
             frame.render_widget(
                 Paragraph::new(format!(" {text}")).style(title.bg(fill)),
@@ -795,7 +839,7 @@ impl Workspace {
 
         if let Some(press) = drag
             && let Some(point) = press.drag
-            && let Some((_, x)) = insertion_gap(area, order, active, point, press.index)
+            && let Some((_, x)) = insertion_gap(layout.tabs, order, &strip, point, press.index)
         {
             frame.buffer_mut()[(x, area.y)]
                 .set_symbol("┃")
@@ -838,8 +882,10 @@ impl Workspace {
         }
 
         let active = self.active_tab().unwrap_or_default();
-        let area = self.workspace_layout(press.screen).tabs;
-        let Some((gap, _)) = insertion_gap(area, &self.tabs.order, active, point, press.index)
+        let row = self.workspace_layout(press.screen).tabs;
+        let (area, _) = self.tab_areas(row);
+        let strip = tab_strip(area, &self.tabs.order, active);
+        let Some((gap, _)) = insertion_gap(row, &self.tabs.order, &strip, point, press.index)
         else {
             return;
         };
@@ -879,7 +925,11 @@ impl Workspace {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
-        let area = self.workspace_layout(screen).tabs;
+        let (area, toggle) = self.tab_areas(self.workspace_layout(screen).tabs);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) && toggle.contains(point) {
+            self.toggle_reader_sidebar();
+            return true;
+        }
         if !area.contains(point) {
             return false;
         }
@@ -929,7 +979,7 @@ impl Workspace {
             return;
         };
 
-        let area = self.workspace_layout(screen).tabs;
+        let (area, _) = self.tab_areas(self.workspace_layout(screen).tabs);
         if area.is_empty() {
             return;
         }

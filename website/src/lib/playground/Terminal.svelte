@@ -1,5 +1,6 @@
 <script lang="ts">
     import { untrack, tick } from 'svelte';
+    import { MediaQuery } from 'svelte/reactivity';
     import { Menu, Plus, X } from '@lucide/svelte';
     import { paperById } from './papers';
     import { setWorkspace, type Pane, type Side as Tool, type Workspace } from './workspace.svelte';
@@ -23,6 +24,16 @@
     let terminal: HTMLElement;
     let tree: Tree;
     let treeWidth = $state(0);
+    // Match the single-pane and stacked navigation breakpoints in terminal.css.
+    const singlePane = new MediaQuery('(max-width: 800px), (max-width: 1100px) and (max-height: 540px)');
+    const narrow = new MediaQuery('(max-width: 1100px)');
+    const sidebarShown = $derived.by(() => {
+        if (singlePane.current) {
+            return w.pane === 'side';
+        }
+
+        return w.sidebarVisible && !(narrow.current && w.pane === 'tree');
+    });
     let reader = $state<Reader>()!;
     let side = $state<Side>()!;
     let collection = $state<{ key: (key: string) => boolean; hasActiveFilter: () => boolean }>()!;
@@ -175,11 +186,20 @@
             panes.push('tree');
         }
         panes.push('main');
-        if (reading) {
+        if (reading && w.sidebarVisible) {
             panes.push('side');
         }
         const index = panes.indexOf(w.pane) + step;
         w.focus(panes[(index + panes.length) % panes.length]);
+    }
+
+    function toggleSidebar() {
+        if (sidebarShown) {
+            w.reading.sidebarVisible = false;
+            w.focus('main');
+        } else {
+            w.openSidebar();
+        }
     }
 
     function startPrefix() {
@@ -206,13 +226,18 @@
             case 't':
                 w.toggleTree();
                 break;
+            case '0':
+                if (reading) {
+                    toggleSidebar();
+                }
+                break;
             case '1':
             case '2':
             case '3':
                 w.showSide(tools[Number(key) - 1]);
                 break;
             case 'm':
-                w.showSide(w.side === 'AI Chat' ? 'Notes' : 'AI Chat');
+                w.showSide(!w.sidebarVisible || w.side === 'AI Chat' ? 'Notes' : 'AI Chat');
                 break;
             case 'c':
             case 'l':
@@ -346,7 +371,11 @@
 
         if (event.ctrlKey && event.key === 'j' && reading && !editing) {
             event.preventDefault();
-            w.focus('side');
+            if (sidebarShown) {
+                w.focus('side');
+            } else {
+                w.openSidebar();
+            }
             return;
         }
 
@@ -440,11 +469,18 @@
             >
                 <Plus size={15} />
             </button>
+            <button class="toggle-sidebar" onclick={toggleSidebar}>
+                {sidebarShown ? 'Hide sidebar' : 'Show sidebar'}
+            </button>
         </div>
-        <div class="main-pane" tabindex="-1" data-pane="main">
+        <div
+            class={['main-pane', { 'full-reader': reading && !w.sidebarVisible }]}
+            tabindex="-1"
+            data-pane="main"
+        >
             {#if reading}
                 {#key w.activeId}
-                    <Reader bind:this={reader} />
+                    <Reader bind:this={reader} {sidebarShown} />
                 {/key}
             {:else}
                 {#key w.collectionVisit}
@@ -456,7 +492,13 @@
             {/if}
         </div>
         {#if reading}
-            <div class="side-pane" tabindex="-1" data-pane="side">
+            <div
+                hidden={!w.sidebarVisible}
+                inert={!w.sidebarVisible}
+                class="side-pane"
+                tabindex="-1"
+                data-pane="side"
+            >
                 {#key w.activeId}
                     <Side bind:this={side} />
                 {/key}

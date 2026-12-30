@@ -68,6 +68,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Panes", "prefix+p", "Focus PDF preview"),
     ("Panes", "Ctrl+J", "Focus chat or notes"),
     ("Panes", "prefix+m", "Switch between AI Chat and Notes"),
+    ("Panes", "prefix+0", "Show or hide reader sidebar"),
     ("Panes", "prefix+1", "Focus AI Chat"),
     ("Panes", "prefix+2", "Focus Notes"),
     ("Panes", "prefix+3", "Focus Citations"),

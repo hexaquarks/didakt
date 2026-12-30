@@ -69,6 +69,11 @@ impl Workspace {
 
         self.zoom = None;
         self.focus.set(focus);
+
+        if focus == Focus::Assistant && !self.reader_sidebar_visible() {
+            self.reveal_reader_sidebar();
+            self.start_sidebar_slide(Rect::ZERO);
+        }
     }
 
     pub(super) fn cycle_pane(&mut self, reverse: bool) {
@@ -82,7 +87,9 @@ impl Workspace {
         let mut focus = neighbor(self.focus.get());
         while (focus == Focus::Navigation && !self.wide_tree_visible)
             || (focus == Focus::Assistant
-                && (self.browse.is_some() || self.active_document().is_none()))
+                && (self.browse.is_some()
+                    || self.active_document().is_none()
+                    || !self.reader_sidebar_visible()))
         {
             focus = neighbor(focus);
         }

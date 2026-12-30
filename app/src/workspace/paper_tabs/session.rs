@@ -342,6 +342,7 @@ impl Workspace {
         self.zoom = checkpoint
             .zoom
             .filter(|pane| *pane != Focus::Assistant || self.reader.is_some());
+        self.reconcile_reader_sidebar();
     }
 
     fn restore_view(&mut self, view: View) {

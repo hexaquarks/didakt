@@ -2476,7 +2476,7 @@ fn auto_copy_off_keeps_explicit_pdf_copy_after_apply() {
         .expect("selected title");
     graphics.dismiss_picker();
 
-    let end = Position::new(title.x + 2, title.y);
+    let end = Position::new(title.x + 3, title.y);
     let text = drag_without_auto_copy(&mut workspace, title, end);
     assert_eq!(text, "FI");
 }
@@ -2603,7 +2603,8 @@ fn render(workspace: &Workspace) -> String {
 fn raster_cells(workspace: &Workspace) -> Vec<Cell> {
     let layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
     // The fixture reader has one title row and a toolbar with gaps above the raster.
-    let content = workspace.pdf_content(super::view::pane_content(layout.paper));
+    let content =
+        workspace.pdf_content(super::view::pane_content(layout.content_pane(layout.paper)));
     let pdf = super::view::below_header(content, 4);
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -4086,7 +4087,7 @@ fn dismissing_the_graphics_notice_keeps_the_viewer_and_text_navigation_available
     *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
     wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
 
-    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(168, 43)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
     let close = buffer
@@ -4253,7 +4254,7 @@ fn escape_dismisses_viewer_notice_before_leaving_reader() {
     let (_profile, mut workspace, _) = open_reader_fixture(PDF);
     wait_for_pdf(&mut workspace);
     *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
-    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(168, 43)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     assert!(
         terminal
@@ -4267,4 +4268,121 @@ fn escape_dismisses_viewer_notice_before_leaving_reader() {
     let screen = terminal.backend().to_string();
     assert!(!screen.contains("PDF graphics unavailable"));
     assert!(screen.contains("Open in PDF viewer"));
+}
+
+#[test]
+fn reader_sidebar_defaults_to_28_percent_unless_resized() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let screen = Rect::new(0, 0, 144, 43);
+    let layout = workspace.workspace_layout(screen);
+    assert_eq!(layout.tree.width, 24);
+    assert_eq!(layout.paper.width, 80);
+    assert_eq!(layout.chat.width, 40);
+
+    workspace.pane_sizes.chat = Some(53);
+    assert_eq!(workspace.workspace_layout(screen).chat.width, 53);
+}
+
+#[test]
+fn reader_sidebar_reclaims_the_split_and_restores_the_focused_tool() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    let command = |workspace: &mut Workspace, key| {
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        press(workspace, KeyCode::Char(key));
+    };
+
+    press(&mut workspace, KeyCode::Char('+'));
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    let anchor = workspace.active_document().unwrap().2;
+    let original = workspace.workspace_layout(screen);
+    assert!(!original.chat.is_empty());
+
+    command(&mut workspace, '2');
+    assert!(workspace.notes.visible);
+    mouse(
+        &mut workspace,
+        Position::new(original.tabs.right() - 4, original.tabs.y),
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.focus.get() == super::Focus::Content);
+    assert!(wait_for_pdf(&mut workspace).contains("Show sidebar"));
+
+    let hidden = workspace.workspace_layout(screen);
+    assert_eq!(hidden.tree, original.tree);
+    assert_eq!(hidden.paper.right(), original.chat.right());
+    assert!(hidden.chat.is_empty());
+    assert_eq!(workspace.active_document().unwrap().2, anchor);
+
+    workspace.cycle_pane(false);
+    assert!(workspace.focus.get() == super::Focus::Navigation);
+    command(&mut workspace, '0');
+    assert!(workspace.focus.get() == super::Focus::Assistant);
+    assert!(workspace.notes.visible);
+    assert_eq!(workspace.workspace_layout(screen).chat, original.chat);
+    assert!(wait_for_pdf(&mut workspace).contains("Hide sidebar"));
+
+    for key in ['1', '2', '3'] {
+        command(&mut workspace, '0');
+        assert!(workspace.workspace_layout(screen).chat.is_empty());
+        command(&mut workspace, key);
+        assert!(workspace.focus.get() == super::Focus::Assistant);
+        assert_eq!(workspace.notes.visible, key == '2');
+        assert_eq!(workspace.showing_citations(), key == '3');
+    }
+}
+
+#[test]
+fn reader_sidebar_opener_mirrors_the_thumbnail_control() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('p'));
+    workspace.toggle_reader_sidebar();
+    wait_for_pdf(&mut workspace);
+
+    let opener = reader_symbol(&workspace, "«");
+    assert_eq!(opener.x, workspace.reader_pane.get().right() - 1);
+    assert_eq!(opener.y, reader_symbol(&workspace, "»").y);
+    mouse(
+        &mut workspace,
+        opener,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+
+    assert!(workspace.focus.get() == super::Focus::Assistant);
+    let restored = wait_for_pdf(&mut workspace);
+    assert!(restored.contains("Hide sidebar"));
+    assert!(!restored.contains('«'));
+    assert!(restored.contains('»'));
+}
+
+#[test]
+fn reader_sidebar_toggle_follows_the_visible_pane_in_a_short_terminal() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    for (label, target) in [
+        ("Show sidebar", super::Focus::Assistant),
+        ("Hide sidebar", super::Focus::Content),
+    ] {
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert!(terminal.backend().to_string().contains(label));
+
+        let screen = terminal.backend().buffer().area;
+        let tabs = workspace.workspace_layout(screen).tabs;
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: tabs.right() - 4,
+            row: tabs.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        workspace.handle_mouse(click, screen);
+        assert!(workspace.focus.get() == target);
+    }
 }

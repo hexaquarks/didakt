@@ -548,7 +548,11 @@ impl Workspace {
             }
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => self.toggle_treeview(self.screen.get()),
             (KeyCode::Char('j'), KeyModifiers::CONTROL) if self.focus.get() != Focus::Assistant => {
-                self.focus_pane(Focus::Assistant);
+                if self.workspace_layout(self.screen.get()).chat.is_empty() {
+                    self.toggle_reader_sidebar();
+                } else {
+                    self.focus_pane(Focus::Assistant);
+                }
             }
             (KeyCode::Char('r'), KeyModifiers::NONE) if self.can_retry_saved_library() => {
                 self.dashboard.retry_load();
@@ -715,10 +719,13 @@ impl Workspace {
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
+            '0' => self.toggle_reader_sidebar(),
             '1' => self.select_paper_side(paper_side::PaperSideMode::Chat),
             '2' => self.select_paper_side(paper_side::PaperSideMode::Notes),
             '3' => self.select_paper_side(paper_side::PaperSideMode::Citations),
-            'm' if self.notes.visible => self.select_paper_side(paper_side::PaperSideMode::Chat),
+            'm' if self.notes.visible && self.reader_sidebar_visible() => {
+                self.select_paper_side(paper_side::PaperSideMode::Chat)
+            }
             'm' => self.select_paper_side(paper_side::PaperSideMode::Notes),
             'p' => self.focus_pane(Focus::Content),
             'n' => self.show_discovery(),
@@ -818,6 +825,11 @@ impl Workspace {
             return;
         }
 
+        self.set_paper_side(mode);
+        self.focus_pane(Focus::Assistant);
+    }
+
+    pub(super) fn set_paper_side(&mut self, mode: paper_side::PaperSideMode) {
         if mode != self.paper_side_mode() {
             self.assistant.clear_citation_focus();
             self.assistant.clear_chat_selection();
@@ -827,7 +839,6 @@ impl Workspace {
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
-        self.focus_pane(Focus::Assistant);
     }
 
     fn handle_tree_key(&mut self, code: KeyCode) {
@@ -982,6 +993,16 @@ impl Workspace {
 
         // A resize can arrive before the next frame recalculates modal hit targets.
         if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
+        // Only the stationary tab strip and tree have stable hit targets during a slide.
+        if !self.overlay_open()
+            && let Some((pane, _)) = self.reader.as_ref().and_then(|reader| reader.sidebar_slide)
+            && mouse.row >= pane.y
+            && mouse.row < pane.bottom()
+            && mouse.column >= self.reader_pane.get().x
+        {
             return true;
         }
 
@@ -1241,6 +1262,11 @@ impl Workspace {
         let clicked = self.screen.get() == screen
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && screen.contains(point);
+
+        if clicked && self.sidebar_opener(&layout) == Some(point) {
+            self.toggle_reader_sidebar();
+            return true;
+        }
 
         if clicked && let Some(key) = self.invitations.get_mut().at(point) {
             self.focus_pane(Focus::Content);

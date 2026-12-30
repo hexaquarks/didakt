@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { answerFor, questions } from '../src/lib/playground/answers';
 import { publishedPapers as papers } from '../src/lib/playground/published';
-import { test, expect, button, prefix, rendered, selectTool, start } from './fixtures';
+import { test, expect, expectDownloadName, button, prefix, rendered, selectTool, start } from './fixtures';
 
 test('read the PDF, change scale, follow a section and search actual page text', async ({ page }) => {
     await start(page);
@@ -417,10 +417,11 @@ test('page links and a Markdown download reflect the latest note', async ({ page
     const links = page.getByRole('group', { name: 'Pages in this note' });
     await expect(links.getByRole('button')).toHaveCount(2);
 
+    const link = page.getByRole('link', { name: 'Export note as Markdown' });
     const download = page.waitForEvent('download');
     await prefix(page, 'e');
     const file = await download;
-    expect(file.suggestedFilename()).toBe('Water displacement.md');
+    await expectDownloadName(link, file, 'Water displacement.md');
     expect(await readFile(await file.path(), 'utf8')).toBe(body);
     await button(links, '[p. 5]').click();
     await expect(page.locator('.count')).toHaveText('5/9');
@@ -435,10 +436,86 @@ test('playground keys filter by action or sequence and recover from no matches',
     await search.fill('toolbar');
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Focus the PDF toolbar')).toBeVisible();
+    await search.fill('prefix 0');
+    await expect(dialog.getByText('Show or hide reader sidebar')).toBeVisible();
     await search.fill('missing command');
     await expect(dialog.getByText('No matching shortcuts')).toBeVisible();
     await search.fill('ctrl-x browse');
     await expect(dialog.getByText('Ctrl-x n')).toBeVisible();
     await button(dialog, 'Close dialog').click();
     await expect(search).toBeHidden();
+});
+
+test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ page, isMobile }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await start(page);
+    const sidebar = page.locator('.side-pane');
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+        await expect(sidebar).toBeVisible();
+    }
+
+    await button(page, 'Hide sidebar').click();
+    await expect(sidebar).toBeHidden();
+    await expect(rendered(page, 4)).toContainText('Figure 1');
+
+    await prefix(page, '2');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.locator('textarea')).toBeFocused();
+
+    const opener = button(page, 'Open reader sidebar');
+    await expect(opener).toBeHidden();
+    await prefix(page, '0');
+    await expect(sidebar).toBeHidden();
+    await opener.click();
+    await expect(opener).toBeHidden();
+    await expect(sidebar.locator('textarea')).toBeFocused();
+
+    await button(page, 'Hide sidebar').click();
+    await button(page, 'Show sidebar').click();
+    await expect(sidebar.locator('textarea')).toBeFocused();
+});
+
+test('a default tool is used on reopen while explicit shortcuts select their own tool', async ({ page }) => {
+    await start(page);
+    await prefix(page, 's');
+    await button(page, 'Default tab Last used').click();
+    await button(page, 'Default tab AI Chat').click();
+    await expect(button(page, 'Default tab Notes')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await prefix(page, '3');
+    await expect(page.getByRole('group', { name: 'Citation direction' })).toBeVisible();
+    await button(page, 'Hide sidebar').click();
+    await button(page, 'Open reader sidebar').click();
+    await expect(page.locator('.side-pane textarea')).toBeFocused();
+});
+
+test('Last used carries Notes into a new paper and keeps the original tab intact', async ({
+    page,
+    isMobile
+}) => {
+    await start(page);
+    await selectTool(page, 'Notes');
+    await button(page, 'Browse papers').click();
+    const filter = page.getByRole('textbox', { name: 'Filter subjects' });
+    await filter.fill('cs.LG');
+    await filter.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.locator('.open-paper:visible').first().press('Enter');
+    await expect(rendered(page, 1)).toBeAttached();
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+    }
+
+    const editor = page.locator('.side-pane textarea');
+    await expect(editor).toBeVisible();
+    await selectTool(page, 'AI Chat');
+    await button(page, /Using the Aesop/)
+        .first()
+        .click();
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+    }
+    await expect(editor).toBeVisible();
 });
