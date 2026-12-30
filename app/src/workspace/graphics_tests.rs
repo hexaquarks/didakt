@@ -2476,7 +2476,7 @@ fn auto_copy_off_keeps_explicit_pdf_copy_after_apply() {
         .expect("selected title");
     graphics.dismiss_picker();
 
-    let end = Position::new(title.x + 2, title.y);
+    let end = Position::new(title.x + 3, title.y);
     let text = drag_without_auto_copy(&mut workspace, title, end);
     assert_eq!(text, "FI");
 }
@@ -2603,7 +2603,8 @@ fn render(workspace: &Workspace) -> String {
 fn raster_cells(workspace: &Workspace) -> Vec<Cell> {
     let layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
     // The fixture reader has one title row and a toolbar with gaps above the raster.
-    let content = workspace.pdf_content(super::view::pane_content(layout.paper));
+    let content =
+        workspace.pdf_content(super::view::pane_content(layout.content_pane(layout.paper)));
     let pdf = super::view::below_header(content, 4);
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -4086,7 +4087,7 @@ fn dismissing_the_graphics_notice_keeps_the_viewer_and_text_navigation_available
     *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
     wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
 
-    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(168, 43)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
     let close = buffer
@@ -4253,7 +4254,7 @@ fn escape_dismisses_viewer_notice_before_leaving_reader() {
     let (_profile, mut workspace, _) = open_reader_fixture(PDF);
     wait_for_pdf(&mut workspace);
     *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
-    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(168, 43)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     assert!(
         terminal
@@ -4267,6 +4268,20 @@ fn escape_dismisses_viewer_notice_before_leaving_reader() {
     let screen = terminal.backend().to_string();
     assert!(!screen.contains("PDF graphics unavailable"));
     assert!(screen.contains("Open in PDF viewer"));
+}
+
+#[test]
+fn reader_sidebar_defaults_to_28_percent_unless_resized() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let screen = Rect::new(0, 0, 144, 43);
+    let layout = workspace.workspace_layout(screen);
+    assert_eq!(layout.tree.width, 24);
+    assert_eq!(layout.paper.width, 80);
+    assert_eq!(layout.chat.width, 40);
+
+    workspace.pane_sizes.chat = Some(53);
+    assert_eq!(workspace.workspace_layout(screen).chat.width, 53);
 }
 
 #[test]

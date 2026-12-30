@@ -10,7 +10,7 @@
     --gutter: 8px;
     --extension: 0px;
     --tree: 17.5%;
-    --side-percent: 37;
+    --side-percent: 28;
     --side: calc(var(--side-percent) * 1%);
 
     position: relative;

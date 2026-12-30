@@ -28,7 +28,7 @@ use super::{
 const MULTIPANE_WIDTH: u16 = 100;
 const MULTIPANE_HEIGHT: u16 = 20;
 const SIDEBAR_WIDTH: u16 = 24;
-const CHAT_PERCENT: u16 = 38;
+const CHAT_PERCENT: u16 = 28;
 const UPPER_PERCENT: u16 = 55;
 const STATUS_HEIGHT: u16 = 1;
 const MIN_BROWSE_FRAME_ROWS: u16 = 16;
