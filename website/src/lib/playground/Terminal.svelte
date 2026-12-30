@@ -1,5 +1,6 @@
 <script lang="ts">
     import { untrack, tick } from 'svelte';
+    import { MediaQuery } from 'svelte/reactivity';
     import { Menu, Plus, X } from '@lucide/svelte';
     import { paperById } from './papers';
     import { setWorkspace, type Pane, type Side as Tool, type Workspace } from './workspace.svelte';
@@ -23,8 +24,16 @@
     let terminal: HTMLElement;
     let tree: Tree;
     let treeWidth = $state(0);
-    let sidebarWidth = $state(0);
-    const sidebarShown = $derived(w.sidebarVisible && sidebarWidth > 0);
+    // Match the single-pane and stacked navigation breakpoints in terminal.css.
+    const singlePane = new MediaQuery('(max-width: 800px), (max-width: 1100px) and (max-height: 540px)');
+    const narrow = new MediaQuery('(max-width: 1100px)');
+    const sidebarShown = $derived.by(() => {
+        if (singlePane.current) {
+            return w.pane === 'side';
+        }
+
+        return w.sidebarVisible && !(narrow.current && w.pane === 'tree');
+    });
     let reader = $state<Reader>()!;
     let side = $state<Side>()!;
     let collection = $state<{ key: (key: string) => boolean; hasActiveFilter: () => boolean }>()!;
@@ -479,13 +488,7 @@
             {/if}
         </div>
         {#if reading}
-            <div
-                bind:offsetWidth={sidebarWidth}
-                hidden={!w.sidebarVisible}
-                class="side-pane"
-                tabindex="-1"
-                data-pane="side"
-            >
+            <div hidden={!w.sidebarVisible} class="side-pane" tabindex="-1" data-pane="side">
                 {#key w.activeId}
                     <Side bind:this={side} />
                 {/key}
