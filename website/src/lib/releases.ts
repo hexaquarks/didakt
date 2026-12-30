@@ -1,5 +1,40 @@
 export const releases = [
     {
+        version: 'v0.5.0',
+        date: '2026-12-30',
+        title: 'Read on Windows and pick up where you left off',
+        highlights: [
+            {
+                topic: 'Run Didakt on Windows x64',
+                text: 'with the new ZIP download. Extract the whole archive so mutool.exe stays beside didakt.exe.'
+            },
+            {
+                topic: 'Restore your workspace',
+                text: 'when you reopen Didakt. Activity can bring back a paper even if you never saved it.'
+            },
+            {
+                topic: 'Quote a PDF passage',
+                text: 'with a link back to its source. In AI Chat, follow a page number straight to the cited page.'
+            },
+            {
+                topic: 'Recover a draft',
+                text: 'from All notes or retry a failed save. You can also select and copy text across multiple lines in Notes.'
+            },
+            {
+                topic: 'Retry a PDF preview',
+                text: 'in Browse. The reader explains what to do if a file is missing, damaged or fails to download.'
+            },
+            {
+                topic: 'Search more sources',
+                text: 'in Browse without changing which sources appear in What’s New.'
+            },
+            {
+                topic: 'Make room for the paper',
+                text: 'by collapsing the project list. The PDF fit controls stay visible in narrow panes.'
+            }
+        ]
+    },
+    {
         version: 'v0.4.0',
         date: '2026-12-29',
         title: 'Follow citations and bring in your Zotero library',

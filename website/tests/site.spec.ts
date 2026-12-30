@@ -71,6 +71,7 @@ test('the changelog links each dated entry to its release and accepts direct lin
 
     const entries = page.locator('main section');
     const published = [
+        ['v0.5.0', '2026-12-30'],
         ['v0.4.0', '2026-12-29'],
         ['v0.3.0', '2026-12-27'],
         ['v0.2.0', '2026-12-19'],
