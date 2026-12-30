@@ -608,3 +608,39 @@ fn reader_sidebar_override_belongs_to_one_tab_and_expires_on_restart() {
     assert!(restored.last_work_pane == Focus::Content);
     assert!(restored.zoom.is_none());
 }
+
+#[test]
+fn sidebar_tab_default_applies_to_new_papers_and_generic_reopens_only() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let mut app = launch(root);
+    let mut settings = app.editor_settings;
+    settings.sidebar_tab = Some(PaperSideMode::Notes);
+    app.apply_settings(settings).unwrap();
+
+    app.open_discovery_result(cached(root, 1));
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert!(app.notes.visible);
+    assert!(app.focus.get() == Focus::Content);
+
+    app.toggle_reader_sidebar();
+    app.toggle_reader_sidebar();
+    assert!(app.notes.visible);
+    app.set_paper_side(PaperSideMode::Chat);
+    app.open(cached(root, 2));
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert!(app.notes.visible);
+
+    app.tab_command('[');
+    assert!(app.paper_side_mode() == PaperSideMode::Chat);
+    settings.reader_sidebar = false;
+    app.apply_settings(settings).unwrap();
+    quit(app);
+
+    let mut restored = launch(root);
+    wait_for(&mut restored, |app| app.active_document().is_some());
+    assert!(!restored.reader_sidebar_visible());
+    restored.toggle_reader_sidebar();
+    assert!(restored.notes.visible);
+    assert!(restored.focus.get() == Focus::Assistant);
+}

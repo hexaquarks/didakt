@@ -757,7 +757,7 @@
                     class="open-sidebar"
                     aria-label="Open reader sidebar"
                     title="Show sidebar"
-                    onclick={() => w.focus('side')}
+                    onclick={() => w.openSidebar()}
                 >
                     <ChevronsLeft size={16} />
                 </button>

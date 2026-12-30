@@ -548,7 +548,11 @@ impl Workspace {
             }
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => self.toggle_treeview(self.screen.get()),
             (KeyCode::Char('j'), KeyModifiers::CONTROL) if self.focus.get() != Focus::Assistant => {
-                self.focus_pane(Focus::Assistant);
+                if self.workspace_layout(self.screen.get()).chat.is_empty() {
+                    self.toggle_reader_sidebar();
+                } else {
+                    self.focus_pane(Focus::Assistant);
+                }
             }
             (KeyCode::Char('r'), KeyModifiers::NONE) if self.can_retry_saved_library() => {
                 self.dashboard.retry_load();
@@ -821,6 +825,11 @@ impl Workspace {
             return;
         }
 
+        self.set_paper_side(mode);
+        self.focus_pane(Focus::Assistant);
+    }
+
+    pub(super) fn set_paper_side(&mut self, mode: paper_side::PaperSideMode) {
         if mode != self.paper_side_mode() {
             self.assistant.clear_citation_focus();
             self.assistant.clear_chat_selection();
@@ -830,7 +839,6 @@ impl Workspace {
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
-        self.focus_pane(Focus::Assistant);
     }
 
     fn handle_tree_key(&mut self, code: KeyCode) {

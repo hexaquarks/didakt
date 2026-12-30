@@ -510,6 +510,14 @@ impl Workspace {
             .get_mut()
             .open_highlights(self.library_directory.as_deref(), &reader.paper.id);
         self.reader = Some(reader);
+        if let Some(tab) = self.editor_settings.sidebar_tab
+            && !matches!(
+                self.reader_origin,
+                Some(ReaderOrigin::AllNotes | ReaderOrigin::Note(_))
+            )
+        {
+            self.set_paper_side(tab);
+        }
         self.focus_pane(Focus::Content);
     }
 

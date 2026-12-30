@@ -62,6 +62,7 @@ interface Reading {
     back: Destination[];
     forward: Destination[];
     sidebarVisible?: boolean;
+    side?: Side;
     drawer?: DrawerTab;
     filter: string;
     folded: string[];
@@ -112,7 +113,7 @@ function firstRead(paper: Paper): Reading {
 
 export class Workspace {
     pane = $state<Pane>('main');
-    side = $state<Side>('AI Chat');
+    defaultTab = $state<Side>();
     screen = $state<Collection | 'reader'>('reader');
     collection = $state<Collection>('Saved papers');
     collectionVisit = $state(0);
@@ -216,6 +217,7 @@ export class Workspace {
 
     paper = $derived(paperById(this.activeId));
     reading = $derived(this.readings[this.activeId]);
+    side = $derived<Side>(this.reading.side ?? this.defaultTab ?? 'AI Chat');
     sidebarVisible = $derived(this.reading.sidebarVisible ?? this.sidebarDefault);
     drawerOpen = $derived(this.screen === 'reader' && this.pane !== 'tree' && !!this.reading.drawer);
     selected = $derived(paperById(this.selectedId));
@@ -271,12 +273,28 @@ export class Workspace {
         this.history.unshift(activityEntry(action, id, 0, subject));
     }
 
+    cycleDefaultTab() {
+        const tabs = [undefined, 'AI Chat', 'Notes', 'Citations'] as const;
+        const index = tabs.indexOf(this.defaultTab);
+        this.defaultTab = tabs[(index + 1) % tabs.length];
+        if (this.defaultTab && this.screen === 'reader') {
+            this.reading.side = this.defaultTab;
+        }
+    }
+
+    openSidebar() {
+        this.showSide(this.defaultTab ?? this.side);
+    }
+
     toggleSidebarDefault() {
         this.sidebarDefault = !this.sidebarDefault;
         for (const reading of Object.values(this.readings)) {
             delete reading.sidebarVisible;
         }
 
+        if (this.sidebarDefault && this.defaultTab && this.screen === 'reader') {
+            this.reading.side = this.defaultTab;
+        }
         if (!this.sidebarDefault && this.pane === 'side') {
             this.focus('main');
         }
@@ -325,7 +343,7 @@ export class Workspace {
             this.openPaper(this.activeId);
         }
 
-        this.side = side;
+        this.reading.side = side;
         this.focus('side');
     }
 
@@ -355,6 +373,7 @@ export class Workspace {
 
     closeTab(id: string) {
         delete this.readings[id].sidebarVisible;
+        delete this.readings[id].side;
         const index = this.tabIds.indexOf(id);
         this.tabIds = this.tabIds.filter((tab) => tab !== id);
 

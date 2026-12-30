@@ -198,7 +198,7 @@
             w.reading.sidebarVisible = false;
             w.focus('main');
         } else {
-            w.focus('side');
+            w.openSidebar();
         }
     }
 
@@ -371,7 +371,11 @@
 
         if (event.ctrlKey && event.key === 'j' && reading && !editing) {
             event.preventDefault();
-            w.focus('side');
+            if (sidebarShown) {
+                w.focus('side');
+            } else {
+                w.openSidebar();
+            }
             return;
         }
 

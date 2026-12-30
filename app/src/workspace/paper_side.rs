@@ -34,7 +34,7 @@ pub(super) enum PaperSideMode {
 }
 
 impl PaperSideMode {
-    fn label(self, compact: bool) -> &'static str {
+    pub(super) fn label(self, compact: bool) -> &'static str {
         match self {
             Self::Chat if compact => "AI Chat",
             Self::Chat => " AI Chat ",
@@ -144,6 +144,9 @@ impl super::Workspace {
             self.pane_drag = None;
             self.zoom = None;
             self.reveal_reader_sidebar();
+            if let Some(tab) = self.editor_settings.sidebar_tab {
+                self.set_paper_side(tab);
+            }
             self.focus_pane(Focus::Assistant);
         } else {
             if let Some(reader) = &mut self.reader {

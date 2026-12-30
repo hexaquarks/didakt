@@ -764,6 +764,9 @@
             <button aria-pressed={w.sidebarDefault} onclick={() => w.toggleSidebarDefault()}>
                 Reader sidebar <span>{w.sidebarDefault ? 'Show' : 'Hide'}</span>
             </button>
+            <button onclick={() => w.cycleDefaultTab()}>
+                Default tab <span>{w.defaultTab ?? 'Last used'}</span>
+            </button>
             <button aria-pressed={w.thumbnails} onclick={() => (w.thumbnails = !w.thumbnails)}>
                 PDF thumbnails <span>{w.thumbnails ? 'On' : 'Off'}</span>
             </button>

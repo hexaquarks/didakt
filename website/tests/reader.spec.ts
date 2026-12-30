@@ -473,3 +473,18 @@ test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ 
     await button(page, 'Show sidebar').click();
     await expect(sidebar.locator('textarea')).toBeFocused();
 });
+
+test('a default tool is used on reopen while explicit shortcuts select their own tool', async ({ page }) => {
+    await start(page);
+    await prefix(page, 's');
+    await button(page, 'Default tab Last used').click();
+    await button(page, 'Default tab AI Chat').click();
+    await expect(button(page, 'Default tab Notes')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await prefix(page, '3');
+    await expect(page.getByRole('group', { name: 'Citation direction' })).toBeVisible();
+    await button(page, 'Hide sidebar').click();
+    await button(page, 'Open reader sidebar').click();
+    await expect(page.locator('.side-pane textarea')).toBeFocused();
+});

@@ -1023,7 +1023,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 fn open_theme_picker(workspace: &mut Workspace) {
     prefix(workspace, 's');
     press(workspace, KeyCode::Tab);
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Enter);
@@ -1253,6 +1253,8 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     press(&mut workspace, KeyCode::Up);
     press(&mut workspace, KeyCode::Down);
     assert!(text(&draw(&workspace, 60, 18)).contains("❯ Reader sidebar"));
+    press(&mut workspace, KeyCode::Down);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Default tab"));
     press(&mut workspace, KeyCode::Down);
     assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
     press(&mut workspace, KeyCode::Tab);
@@ -1510,6 +1512,7 @@ fn settings_content_stops_at_the_first_and_last_controls() {
             (KeyCode::Char('j'), "Chat level"),
             (KeyCode::Left, "Chat level"),
             (KeyCode::Char('j'), "Reader sidebar"),
+            (KeyCode::Char('j'), "Default tab"),
             (KeyCode::Char('j'), "Theme"),
             (KeyCode::Right, "Theme"),
             (KeyCode::Char('j'), "Theme"),
@@ -1623,9 +1626,18 @@ fn settings_marks_only_the_focused_general_row() {
         "Open PDFs at",
         "Chat level",
         "Reader sidebar",
+        "Default tab",
         "Theme",
     ];
-    let compact = ["Mode", "Auto-copy", "PDF", "Level", "Sidebar", "Theme"];
+    let compact = [
+        "Mode",
+        "Auto-copy",
+        "PDF",
+        "Level",
+        "Sidebar",
+        "Tab",
+        "Theme",
+    ];
 
     for (width, height, labels) in [(144, 43, desktop), (28, 6, compact)] {
         let mut workspace = Workspace::default();
@@ -3493,4 +3505,38 @@ fn reader_sidebar_defaults_to_show_and_only_apply_changes_the_profile() {
     let mut restored = open();
     prefix(&mut restored, 's');
     assert!(text(&draw(&restored, 144, 43)).contains("● Hide"));
+}
+
+#[test]
+fn sidebar_tab_cycles_independently_of_visibility_and_persists_on_apply() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+    let mut workspace = open();
+    for action in ["Cancel", "Apply"] {
+        prefix(&mut workspace, 's');
+        let menu = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &menu, "Default tab");
+        press(&mut workspace, KeyCode::Left);
+        assert!(text(&draw(&workspace, 144, 43)).contains("‹ Last used ›"));
+        for label in ["AI Chat", "Notes", "Citations", "Citations"] {
+            press(&mut workspace, KeyCode::Right);
+            assert!(text(&draw(&workspace, 144, 43)).contains(&format!("‹ {label} ›")));
+        }
+
+        press(&mut workspace, KeyCode::Enter);
+        let menu = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &menu, "‹ Last used");
+        let staged = draw(&workspace, 144, 43);
+        assert!(text(&staged).contains("‹ Citations ›"));
+        click_label(&mut workspace, &staged, action);
+    }
+
+    drop(workspace);
+    let mut restored = open();
+    prefix(&mut restored, 's');
+    let settings = text(&draw(&restored, 144, 43));
+    assert!(settings.contains("‹ Citations ›"));
+    assert!(settings.contains("● Show"));
 }
