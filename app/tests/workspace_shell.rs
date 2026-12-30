@@ -1812,6 +1812,10 @@ fn short_settings_keep_editor_choices_separate_and_source_details_reachable() {
 #[test]
 fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
     let mut workspace = Workspace::default();
+
+    // Settle the idle What's new badge before comparing full frames.
+    workspace.poll();
+
     let before = draw(&workspace, COMPACT_COLUMNS, 12);
 
     click_label(&mut workspace, &before, "Settings");
