@@ -206,8 +206,10 @@ test('installation methods switch on the homepage and link to the guide', async 
     await expect(install.locator('details')).toHaveCount(0);
     await expect(install.getByRole('heading', { level: 3 })).toHaveText([
         'Build with Cargo',
+        'Run from source',
         'Download a binary',
-        'System requirements'
+        'PDF tools',
+        'Secure API key storage'
     ]);
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
@@ -216,6 +218,14 @@ test('installation methods switch on the homepage and link to the guide', async 
     await expect(install).toContainText('didakt-x86_64-pc-windows-msvc.zip');
     await expect(install).toContainText('Windows Smart App Control may block the unsigned executable');
 
+    await expect(install.locator('.command code')).toHaveText([
+        'brew install hexaquarks/tap/didakt',
+        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0',
+        'git clone https://github.com/hexaquarks/didakt.git',
+        'cd didakt',
+        'cargo run --locked'
+    ]);
+
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
@@ -223,6 +233,12 @@ test('installation methods switch on the homepage and link to the guide', async 
         'data-copied',
         'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
     );
+
+    await page.goto('/docs/#run-from-source');
+    await expect(install.getByRole('heading', { name: 'Run from source' })).toBeInViewport();
+    await install.getByRole('link', { name: 'Cargo build requirements' }).click();
+    await expect(page).toHaveURL(/\/docs\/#source$/);
+    await expect(install.getByRole('heading', { name: 'Build with Cargo' })).toBeInViewport();
 });
 
 test('the guide and shortcuts work on a direct visit, filtered searches and empty states', async ({
