@@ -76,14 +76,9 @@ for `libdbus-1.so.3`, or the OpenSSL 3 runtime for `libssl.so.3` or `libcrypto.s
 
 ### Build with Cargo
 
-Install Rust and Cargo with [rustup](https://rustup.rs/). For either Cargo build, install any missing tools for your system.
+If you don’t have Rust and Cargo, install them with [rustup](https://rustup.rs/).
 
-- **macOS** — Install the Xcode Command Line Tools with `xcode-select --install`.
-- **Linux** — You need C build tools, `pkg-config` and the D-Bus and OpenSSL development headers.
-  On Debian or Ubuntu, run `sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev`.
-- **Windows** — Select **Desktop development with C++** in [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc).
-
-Install and start the release with Cargo.
+Install and run the release.
 
 ```sh
 cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
@@ -92,8 +87,7 @@ didakt
 
 ### Run from source
 
-To run the latest code on `main`, install [Git](https://git-scm.com/install) and follow the
-[Cargo build requirements](#build-with-cargo).
+Use [Git](https://git-scm.com/install) and [Cargo](#build-with-cargo) to run the latest code on `main`.
 
 ```sh
 git clone https://github.com/hexaquarks/didakt.git
@@ -102,6 +96,15 @@ cargo run --locked
 ```
 
 To install from this checkout, run `cargo install --locked --path .`.
+
+### If a Cargo build reports missing tools or libraries
+
+- **macOS** — If the compiler or linker is missing, run `xcode-select --install` to get the Command Line Tools.
+- **Linux** — Use your package manager for missing C build tools, `pkg-config` or development headers
+  for D-Bus and OpenSSL. On Debian or Ubuntu, run
+  `sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev`.
+- **Windows** — If the MSVC tools are missing, select **Desktop development with C++** in
+  [Microsoft C++ Build Tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc).
 
 ### PDF tools
 

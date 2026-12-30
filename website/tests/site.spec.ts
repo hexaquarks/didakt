@@ -209,6 +209,7 @@ test('installation methods switch on the homepage and link to the guide', async 
         'Download a binary',
         'Build with Cargo',
         'Run from source',
+        'If a Cargo build reports missing tools or libraries',
         'PDF tools'
     ]);
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
@@ -236,7 +237,7 @@ test('installation methods switch on the homepage and link to the guide', async 
 
     await page.goto('/docs/#run-from-source');
     await expect(install.getByRole('heading', { name: 'Run from source' })).toBeInViewport();
-    await install.getByRole('link', { name: 'Cargo build requirements' }).click();
+    await install.getByRole('link', { name: 'Cargo', exact: true }).click();
     await expect(page).toHaveURL(/\/docs\/#source$/);
     await expect(install.getByRole('heading', { name: 'Build with Cargo' })).toBeInViewport();
 });

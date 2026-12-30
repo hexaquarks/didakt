@@ -101,22 +101,35 @@
 
         <h3 id="source">Build with Cargo</h3>
         <p>
-            Install Rust and Cargo with <a href="https://rustup.rs/" target="_blank" rel="noreferrer">
-                rustup
-            </a>. For either Cargo build, install any missing tools for your system.
+            If you don’t have Rust and Cargo, install them with
+            <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>.
         </p>
+        <p>Install Didakt {version}, then run <code>didakt</code>.</p>
+        <Command command={cargo} />
+
+        <h3 id="run-from-source">Run from source</h3>
+        <p>
+            Use <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
+            <a href="#source">Cargo</a> to run the latest code on <code>main</code>.
+        </p>
+        <Command command="git clone https://github.com/hexaquarks/didakt.git" />
+        <Command command="cd didakt" />
+        <Command command="cargo run --locked" />
+
+        <h3>If a Cargo build reports missing tools or libraries</h3>
         <ul>
             <li>
-                <strong>macOS</strong> — Install the Xcode Command Line Tools with
-                <code>xcode-select --install</code>.
+                <strong>macOS</strong> — If the compiler or linker is missing, run
+                <code>xcode-select --install</code> to get the Command Line Tools.
             </li>
             <li>
-                <strong>Linux</strong> — You need C build tools, <code>pkg-config</code> and the D-Bus and
-                OpenSSL development headers. On Debian or Ubuntu, run
+                <strong>Linux</strong> — Use your package manager for missing C build tools,
+                <code>pkg-config</code> or development headers for D-Bus and OpenSSL. On Debian or Ubuntu, run
                 <code>sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev</code>.
             </li>
             <li>
-                <strong>Windows</strong> — Select <strong>Desktop development with C++</strong> in
+                <strong>Windows</strong> — If the MSVC tools are missing, select
+                <strong>Desktop development with C++</strong> in
                 <a
                     href="https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc"
                     target="_blank"
@@ -126,18 +139,6 @@
                 </a>.
             </li>
         </ul>
-        <p>Install Didakt {version}, then run <code>didakt</code>.</p>
-        <Command command={cargo} />
-
-        <h3 id="run-from-source">Run from source</h3>
-        <p>
-            To run the latest code on <code>main</code>, install
-            <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and follow the
-            <a href="#source">Cargo build requirements</a>.
-        </p>
-        <Command command="git clone https://github.com/hexaquarks/didakt.git" />
-        <Command command="cd didakt" />
-        <Command command="cargo run --locked" />
 
         <h3 id="pdf-tools">PDF tools</h3>
         <p>
