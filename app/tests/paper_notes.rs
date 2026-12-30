@@ -5381,7 +5381,14 @@ fn saved_note_link_returns_to_saved_and_keeps_the_excerpt_short() {
         .save(paper.clone(), ReadingPosition::default())
         .unwrap();
     let text = "[arXiv astro-ph/0601001v1, p. 2](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
-    fs::write(profile.notes_path(1), text).unwrap();
+    fs::write(profile.notes_path(1), format!("Saved excerpt {text}")).unwrap();
+    let settings = profile.library_dir().join("workspace");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(
+        settings.join("editor-settings.json"),
+        r#"{"sidebar_tab":"Citations"}"#,
+    )
+    .unwrap();
 
     let mut workspace = profile.workspace();
     press(&mut workspace, KeyCode::Tab);
@@ -5392,6 +5399,7 @@ fn saved_note_link_returns_to_saved_and_keeps_the_excerpt_short() {
     click_label(&mut workspace, "p. 2");
     wait_for_document(&mut workspace, &paper.id);
     assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    assert!(screen(&workspace).contains("Saved excerpt"));
     press(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "n  Notes");
 }

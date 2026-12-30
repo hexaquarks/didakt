@@ -509,8 +509,12 @@ impl Workspace {
         self.graphics
             .get_mut()
             .open_highlights(self.library_directory.as_deref(), &reader.paper.id);
+        // A page link can carry a live note editor even when Back leads to Saved.
+        let continuing_note = self.notes.draft_id().as_ref() == Some(&reader.paper.id);
         self.reader = Some(reader);
+
         if let Some(tab) = self.editor_settings.sidebar_tab
+            && !continuing_note
             && !matches!(
                 self.reader_origin,
                 Some(ReaderOrigin::AllNotes | ReaderOrigin::Note(_))

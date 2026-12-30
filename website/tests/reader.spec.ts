@@ -488,3 +488,32 @@ test('a default tool is used on reopen while explicit shortcuts select their own
     await button(page, 'Open reader sidebar').click();
     await expect(page.locator('.side-pane textarea')).toBeFocused();
 });
+
+test('Last used carries Notes into a new paper and keeps the original tab intact', async ({
+    page,
+    isMobile
+}) => {
+    await start(page);
+    await selectTool(page, 'Notes');
+    await button(page, 'Browse papers').click();
+    const filter = page.getByRole('textbox', { name: 'Filter subjects' });
+    await filter.fill('cs.LG');
+    await filter.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.locator('.open-paper:visible').first().press('Enter');
+    await expect(rendered(page, 1)).toBeAttached();
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+    }
+
+    const editor = page.locator('.side-pane textarea');
+    await expect(editor).toBeVisible();
+    await selectTool(page, 'AI Chat');
+    await button(page, /Using the Aesop/)
+        .first()
+        .click();
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+    }
+    await expect(editor).toBeVisible();
+});

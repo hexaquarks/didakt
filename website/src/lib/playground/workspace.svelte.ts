@@ -360,6 +360,7 @@ export class Workspace {
         this.lastOpened = [id, ...this.lastOpened.filter((paper) => paper !== id)];
         this.undoQueue = undefined;
         if (!this.tabIds.includes(id)) {
+            this.readings[id].side = this.defaultTab ?? this.side;
             this.tabIds.push(id);
         }
 
