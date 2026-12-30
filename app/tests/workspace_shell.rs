@@ -250,8 +250,8 @@ fn reopening_the_paper_preserves_its_notes_chat_draft_and_split() {
             (chat_title_column, chat_title_row),
             (notes_title_column, notes_title_row)
         );
-        assert!(!text(&chat).contains("Ctrl-x m"));
-        assert!(!text(&notes).contains("Ctrl-x m"));
+        assert!(!text(&chat).contains("Ctrl+x m"));
+        assert!(!text(&notes).contains("Ctrl+x m"));
 
         let edited = draw(&workspace, width, height);
         let (_, document_row) = label_location(&edited, "Observation");
@@ -306,11 +306,11 @@ fn the_segments_stay_clickable_at_the_minimum_pane_width() {
     }
 
     let narrow = draw(&workspace, COLUMNS, ROWS);
-    assert!(!text(&narrow).contains("Ctrl-x m"));
+    assert!(!text(&narrow).contains("Ctrl+x m"));
     click_label(&mut workspace, &narrow, "Notes");
     let notes = draw(&workspace, COLUMNS, ROWS);
     assert_mode_header(&notes, "Notes");
-    assert!(!text(&notes).contains("Ctrl-x m"));
+    assert!(!text(&notes).contains("Ctrl+x m"));
 
     let (start, row) = label_location(&notes, " | ");
     for column in start..start + 3 {
@@ -642,7 +642,7 @@ fn compact_notes_keeps_the_library_save_status_beside_navigation() {
             let screen = text(&draw(&workspace, width, 15));
             let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
-                controls.contains(&format!("Ctrl-x p PDF {status}")),
+                controls.contains(&format!("Ctrl+x p PDF {status}")),
                 "{screen}"
             );
         }
@@ -669,11 +669,11 @@ fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
             let editor = draw(&workspace, width, height);
             let screen = text(&editor);
             let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-            for action in ["Actions", "Esc Back", "Ctrl-x p PDF"] {
+            for action in ["Actions", "Esc Back", "Ctrl+x p PDF"] {
                 assert!(controls.contains(action), "{screen}");
             }
             if width >= 48 {
-                assert!(controls.contains("Ctrl-x a Actions"), "{screen}");
+                assert!(controls.contains("Ctrl+x a Actions"), "{screen}");
             }
 
             if mode == '2' {
@@ -683,7 +683,7 @@ fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
                 );
             }
 
-            click_label(&mut workspace, &editor, "Ctrl-x p");
+            click_label(&mut workspace, &editor, "Ctrl+x p");
             let reader = text(&draw(&workspace, width, height));
             assert!(!reader.contains("paper draft"), "{reader}");
             assert!(workspace.active_document().is_some(), "{reader}");
@@ -947,9 +947,9 @@ fn armed_prefix_adds_a_highlight_at_the_left_of_the_existing_status() {
         let status = armed_text.lines().last().unwrap();
 
         assert!(status.starts_with(" PREFIX "), "{status}");
-        assert!(status.contains("Ctrl-x s  Settings"), "{status}");
+        assert!(status.contains("Ctrl+x s  Settings"), "{status}");
         if width == COLUMNS {
-            assert!(status.contains("Ctrl-x t  Hide tree"), "{status}");
+            assert!(status.contains("Ctrl+x t  Hide tree"), "{status}");
         }
         assert_eq!(armed[(1, ROWS - 1)].bg, didakt::theme::ACCENT);
 
@@ -969,7 +969,7 @@ fn the_tree_control_remains_clickable_with_prefix_visible() {
 
     let after = text(&draw(&workspace, COLUMNS, ROWS));
     let status = after.lines().last().unwrap();
-    assert!(status.contains("Ctrl-x t  Show tree"), "{status}");
+    assert!(status.contains("Ctrl+x t  Show tree"), "{status}");
     assert!(!status.contains("PREFIX"), "{status}");
 }
 
@@ -980,7 +980,7 @@ fn short_keybindings_opens_with_the_first_binding_visible() {
 
     let help = draw(&workspace, 76, 9);
     let (_, group_row) = label_location(&help, "General");
-    let (_, binding_row) = label_location(&help, "Ctrl-x ?");
+    let (_, binding_row) = label_location(&help, "Ctrl+x ?");
     assert_eq!(binding_row, group_row + 1);
 }
 
@@ -1413,11 +1413,15 @@ fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
         for (section, content) in [
             ("General", "Input mode"),
             ("Paper provider", "☑ OpenAlex"),
-            ("Keybindings", "/"),
+            ("Keybindings", "Prefix key"),
         ] {
             check(&workspace, section);
             press(&mut workspace, KeyCode::Tab);
             check(&workspace, content);
+            if section == "Keybindings" {
+                press(&mut workspace, KeyCode::Tab);
+                check(&workspace, "/");
+            }
             press(&mut workspace, KeyCode::Tab);
             check(&workspace, "Cancel");
             press(&mut workspace, KeyCode::Char('l'));
@@ -1430,6 +1434,10 @@ fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
             press(&mut workspace, KeyCode::BackTab);
             check(&workspace, "Apply");
             press(&mut workspace, KeyCode::BackTab);
+            if section == "Keybindings" {
+                check(&workspace, "/");
+                press(&mut workspace, KeyCode::BackTab);
+            }
             check(&workspace, content);
             press(&mut workspace, KeyCode::BackTab);
             check(&workspace, section);
@@ -1455,8 +1463,14 @@ fn settings_directional_keys_stay_in_their_region_and_stop_at_the_edges() {
             (KeyCode::Right, "Paper provider"),
             (KeyCode::Char('l'), "Keybindings"),
             (KeyCode::Right, "Keybindings"),
+            (KeyCode::Tab, "Prefix key"),
+            (KeyCode::Char('h'), "Prefix key"),
+            (KeyCode::Right, "Reset"),
+            (KeyCode::Char('j'), "Reset"),
+            (KeyCode::Up, "Prefix key"),
+            (KeyCode::Char('k'), "Prefix key"),
             (KeyCode::Tab, "/ Search"),
-            (KeyCode::Char('h'), "/ Search"),
+            (KeyCode::BackTab, "Prefix key"),
             (KeyCode::BackTab, "Keybindings"),
             (KeyCode::Char('h'), "Paper provider"),
             (KeyCode::Tab, "☑ OpenAlex"),
@@ -1538,6 +1552,7 @@ fn settings_keybindings_scroll_and_keep_search_local_across_tab() {
     let initial = draw(&workspace, 144, 43);
     assert!(text(&initial).contains("Open Settings"));
 
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::PageDown);
     let scrolled = text(&draw(&workspace, 144, 43));
@@ -1895,14 +1910,14 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
     for (width, label) in [
         (COLUMNS, "Keybindings"),
         (COMPACT_COLUMNS, "Help"),
-        (55, "Ctrl-x ?"),
-        (34, "Ctrl-x ?"),
+        (55, "Ctrl+x ?"),
+        (34, "Ctrl+x ?"),
     ] {
         let mut workspace = Workspace::default();
         let before = draw(&workspace, width, ROWS);
         let initial = text(&before);
         let status = initial.lines().last().unwrap();
-        assert!(status.contains("Ctrl-x s"), "{status}");
+        assert!(status.contains("Ctrl+x s"), "{status}");
         assert!(status.contains(label), "{status}");
         if width == 55 {
             assert!(status.contains("Hide tree"), "{status}");
@@ -1916,7 +1931,7 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
         let help = text(&draw(&workspace, width, ROWS));
         assert!(help.contains("Keybindings"), "{help}");
         assert!(
-            help.contains("Ctrl-x H/J/K/L") && help.contains("Resize pan"),
+            help.contains("Ctrl+x H/J/K/L") && help.contains("Resize pan"),
             "{help}"
         );
         assert!(!help.contains("Input mode"), "{help}");
@@ -1933,11 +1948,11 @@ fn keybindings_search_erases_one_grapheme_and_restores_matches() {
     prefix(&mut workspace, '?');
     press(&mut workspace, KeyCode::Char('/'));
     assert!(workspace.handle_paste("resize pan👩‍🔬".into()));
-    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl-x H/J/K/L"));
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl+x H/J/K/L"));
 
     press(&mut workspace, KeyCode::Backspace);
     let help = text(&draw(&workspace, COLUMNS, ROWS));
-    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
+    assert!(help.contains("Ctrl+x H/J/K/L"), "{help}");
 }
 
 #[test]
@@ -1979,7 +1994,7 @@ fn keybindings_search_recognizes_the_compact_help_label() {
     assert!(workspace.handle_paste("help".into()));
 
     let results = text(&draw(&workspace, 58, 18));
-    assert!(results.contains("Ctrl-x ?"), "{results}");
+    assert!(results.contains("Ctrl+x ?"), "{results}");
     assert!(!results.contains("No matching shortcuts"), "{results}");
 }
 
@@ -1998,7 +2013,7 @@ fn keybindings_paste_edits_only_the_active_search() {
 
     let help = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(help.contains("/ resize pan"), "{help}");
-    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
+    assert!(help.contains("Ctrl+x H/J/K/L"), "{help}");
     assert!(!help.contains("Input mode"), "{help}");
 }
 
@@ -2009,7 +2024,7 @@ fn keybindings_wrap_quit_scope_and_scroll_to_the_last_description() {
 
     let compact = text(&draw(&workspace, 57, 16));
     let mut rows = compact.lines();
-    let quit = rows.find(|row| row.contains("Ctrl-x q / Ctrl+Q")).unwrap();
+    let quit = rows.find(|row| row.contains("Ctrl+x q / Ctrl+Q")).unwrap();
     let continuation = rows.next().unwrap();
 
     assert!(quit.contains("Quit (q or Ctrl+C in"), "{compact}");
@@ -2036,12 +2051,12 @@ fn narrow_status_bar_keeps_both_settings_and_keybindings_clickable() {
     let mut workspace = Workspace::default();
     let before = draw(&workspace, 28, ROWS);
 
-    click_label(&mut workspace, &before, "Ctrl-x ?");
+    click_label(&mut workspace, &before, "Ctrl+x ?");
     let help = text(&draw(&workspace, 28, ROWS));
     assert!(help.contains("Keybindings"), "{help}");
     press(&mut workspace, KeyCode::Esc);
 
-    click_label(&mut workspace, &before, "Ctrl-x s");
+    click_label(&mut workspace, &before, "Ctrl+x s");
     let settings = text(&draw(&workspace, 28, ROWS));
     assert!(
         settings.contains("Mode") && settings.contains("‹ Standard ›"),
@@ -2063,16 +2078,16 @@ fn keybindings_show_chat_level_and_transcript_controls() {
 
     for (keys, action) in [
         ("Ctrl+J", "Focus chat or notes"),
-        ("Ctrl-x m", "Switch between AI Chat and Notes"),
+        ("Ctrl+x m", "Switch between AI Chat and Notes"),
         ("/level", "Choose explanation level"),
         ("←/→", "Change level with empty draft"),
-        ("Ctrl-x d / Ctrl-x i", "Change level while typing"),
+        ("Ctrl+x d / Ctrl+x i", "Change level while typing"),
         ("↑/↓", "Scroll transcript"),
         ("Enter", "Send question"),
-        ("Ctrl-x a", "Actions for the reading pane"),
-        ("Ctrl-x e", "Explain current PDF page"),
-        ("Ctrl-x f", "Focus citations"),
-        ("Ctrl-x v", "Select text with Shift+arrows"),
+        ("Ctrl+x a", "Actions for the reading pane"),
+        ("Ctrl+x e", "Explain current PDF page"),
+        ("Ctrl+x f", "Focus citations"),
+        ("Ctrl+x v", "Select text with Shift+arrows"),
     ] {
         assert!(
             help.lines()
@@ -2289,7 +2304,7 @@ fn reader_footers_stay_aligned_as_focus_moves() {
 
     let pdf = draw(&workspace, COLUMNS, ROWS);
     let pdf_key = label_location(&pdf, "a  Actions");
-    let side_key = label_location(&pdf, "Ctrl-x a  Actions");
+    let side_key = label_location(&pdf, "Ctrl+x a  Actions");
     assert_eq!(pdf_key.1, side_key.1);
     assert!(pdf_key.0 < CHAT_LEFT && side_key.0 > CHAT_LEFT);
 
@@ -2310,7 +2325,7 @@ fn reader_footers_stay_aligned_as_focus_moves() {
         }
 
         assert_eq!(label_location(&screen, "a  Actions"), pdf_key);
-        assert_eq!(label_location(&screen, "Ctrl-x a  Actions"), side_key);
+        assert_eq!(label_location(&screen, "Ctrl+x a  Actions"), side_key);
     }
 }
 
@@ -3194,7 +3209,7 @@ fn chat_level_picker_preserves_the_draft_on_cancel_and_selection() {
 
     for choice in ["Cancel", "Expert"] {
         let chat = draw(&workspace, COLUMNS, ROWS);
-        click_label(&mut workspace, &chat, "Ctrl-x a");
+        click_label(&mut workspace, &chat, "Ctrl+x a");
 
         let actions = draw(&workspace, COLUMNS, ROWS);
         click_label(&mut workspace, &actions, "Change explanation level");
@@ -3228,7 +3243,7 @@ fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
     prefix(&mut workspace, 'z');
     let chat = draw(&workspace, COLUMNS, ROWS);
     prefix(&mut workspace, 'v');
-    click_label(&mut workspace, &chat, "Ctrl-x a");
+    click_label(&mut workspace, &chat, "Ctrl+x a");
     let actions = draw(&workspace, COLUMNS, ROWS);
     click_label(&mut workspace, &actions, "Complete command");
 
@@ -3294,7 +3309,7 @@ fn chat_commands_can_be_chosen_entirely_by_mouse() {
     let mut workspace = offline_workspace(profile.path());
     prefix(&mut workspace, '1');
     let chat = draw(&workspace, COLUMNS, ROWS);
-    click_label(&mut workspace, &chat, "Ctrl-x a");
+    click_label(&mut workspace, &chat, "Ctrl+x a");
     let actions = draw(&workspace, COLUMNS, ROWS);
     click_label(&mut workspace, &actions, "Chat commands");
     for (width, height) in [(144, 43), (58, 18)] {
@@ -3323,7 +3338,7 @@ fn compact_workspace_actions_leave_the_tree_and_help_reachable() {
     let initial = draw(&workspace, 58, 18);
     click_label(&mut workspace, &initial, "Help");
     let help = draw(&workspace, 58, 18);
-    click_label(&mut workspace, &help, "Prefix: Ctrl-x");
+    click_label(&mut workspace, &help, "Prefix: Ctrl+x");
 
     let actions = draw(&workspace, 58, 18);
     assert!(text(&actions).contains("Reset pane sizes"));
@@ -3351,7 +3366,7 @@ fn chat_footer_never_submits_a_hidden_suggestion_or_blank_draft() {
     assert!(!text(&pdf).contains("/level"));
     assert!(!text(&pdf).contains("Select"));
 
-    click_label(&mut workspace, &pdf, "Ctrl-x 1");
+    click_label(&mut workspace, &pdf, "Ctrl+x 1");
     let menu = draw(&workspace, 144, 43);
     assert!(text(&menu).contains("/level"));
     assert!(!text(&menu).contains("Explanation level for this chat"));
@@ -3464,4 +3479,127 @@ fn parity_pdf_footer_focuses_the_toolbar_and_fit_actions_match_keys() {
         click_label(&mut workspace, &actions, command);
         assert_eq!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
     }
+}
+
+#[test]
+fn prefix_key_is_staged_persisted_and_reset_per_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let settings = library.join("workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"input_mode":"vim","other":42,"prefix_key":[]}"#,
+    )
+    .unwrap();
+
+    let reopen = || Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+    let mut workspace = reopen();
+    assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
+    let control = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+
+    prefix(&mut workspace, 's');
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Tab, KeyCode::Enter] {
+        press(&mut workspace, key);
+    }
+    assert_eq!(
+        workspace.handle_key(control('q')),
+        ControlFlow::Continue(())
+    );
+    assert!(text(&draw(&workspace, 144, 43)).contains("Reserved key"));
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Enter);
+    let _ = workspace.handle_key(control('g'));
+    let draft = draw(&workspace, 144, 43);
+    assert!(text(&draft).contains("Ctrl+g s"));
+    assert!(text(&draft).contains("Ctrl+x t"));
+    click_label(&mut workspace, &draft, "Cancel");
+    assert!(fs::read_to_string(&settings).unwrap().contains("[]"));
+
+    prefix(&mut workspace, 's');
+    for label in ["Keybindings", "Prefix key"] {
+        let frame = draw(&workspace, 58, 18);
+        click_label(&mut workspace, &frame, label);
+    }
+    let _ = workspace.handle_key(control('g'));
+    let frame = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &frame, "Apply");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(saved["prefix_key"], "Ctrl+g");
+    assert_eq!(saved["other"], 42);
+
+    let _ = workspace.handle_key(control('x'));
+    assert!(!text(&draw(&workspace, 144, 43)).contains("PREFIX"));
+    let _ = workspace.handle_key(control('g'));
+    press(&mut workspace, KeyCode::Char('?'));
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("ctrl+g resize".into()));
+    let help = text(&draw(&workspace, 144, 43));
+    assert!(help.contains("Ctrl+g H/J/K/L"), "{help}");
+    assert!(!help.contains("Ctrl+x"));
+    drop(workspace);
+
+    let mut workspace = reopen();
+    let _ = workspace.handle_key(control('g'));
+    press(&mut workspace, KeyCode::Char('s'));
+    for label in ["Keybindings", "Reset", "Apply"] {
+        let frame = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &frame, label);
+    }
+    assert!(text(&draw(&workspace, 144, 43)).contains("Ctrl+x s"));
+    assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
+    drop(workspace);
+    assert!(text(&draw(&reopen(), 144, 43)).contains("Ctrl+x s"));
+}
+
+#[test]
+fn prefix_save_failure_preserves_the_live_binding_and_old_file() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let settings = library.join("workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"prefix_key":"Ctrl+o"}"#).unwrap();
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    press(&mut workspace, KeyCode::Char('s'));
+    for label in ["Keybindings", "Reset"] {
+        let frame = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &frame, label);
+    }
+
+    fs::write(&settings, "{").unwrap();
+    let draft = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &draft, "Apply");
+    let failed = draw(&workspace, 144, 43);
+    assert!(text(&failed).contains("Could not save settings"));
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{");
+    click_label(&mut workspace, &failed, "Cancel");
+    assert!(text(&draw(&workspace, 144, 43)).contains("Ctrl+o s"));
+}
+
+#[test]
+fn custom_prefix_preserves_typed_chat_and_clickable_reader_actions() {
+    let profile = tempfile::tempdir().unwrap();
+    let settings = profile
+        .path()
+        .join("library/workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"prefix_key":"Ctrl+l","input_mode":"vim"}"#).unwrap();
+
+    let mut workspace = offline_workspace(profile.path());
+    let chord = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(chord);
+    press(&mut workspace, KeyCode::Char('1'));
+    for letter in "glxo".chars() {
+        press(&mut workspace, KeyCode::Char(letter));
+    }
+
+    let chat = draw(&workspace, 144, 43);
+    assert!(text(&chat).contains("glxo"));
+    assert!(!text(&chat).contains("Ctrl+x"));
+    click_label(&mut workspace, &chat, "Ctrl+l a");
+    assert!(text(&draw(&workspace, 144, 43)).contains("Change explanation level"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(text(&draw(&workspace, 144, 43)).contains("glxo"));
 }

@@ -20,7 +20,7 @@ use crate::{
 use super::keybindings::{
     ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
     EDITOR_RECOVERY_HINT, EXPORT_HINT, INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT,
-    OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
+    OPEN_QUEUE_HINT, PrefixKey, REMOVE_PAPER_HINT,
 };
 use super::library::search::Search;
 
@@ -332,9 +332,9 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Chat", "↑/↓", "Scroll transcript"),
     ("Chat", "Enter", "Send question"),
     ("Chat", EDITOR_ACTIONS_HINT, "Actions for the reading pane"),
-    ("Chat", "Ctrl-x e", "Explain current PDF page"),
-    ("Chat", "Ctrl-x f", "Focus citations"),
-    ("Chat", "Ctrl-x v", "Select text with Shift+arrows"),
+    ("Chat", "prefix+e", "Explain current PDF page"),
+    ("Chat", "prefix+f", "Focus citations"),
+    ("Chat", "prefix+v", "Select text with Shift+arrows"),
     (
         "Chat",
         "←/→, Enter, Esc",
@@ -393,7 +393,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("All notes (editing)", EDITOR_ACTIONS_HINT, "Note actions"),
     ("Paper notes", EDITOR_ACTIONS_HINT, "Reader actions"),
     ("Paper notes", NOTES_RETRY_HINT, "Retry after an error"),
-    ("Notebook", "o / Ctrl-x o", "Open after appending"),
+    ("Notebook", "o / prefix+o", "Open after appending"),
     ("Notebook (controls)", "g", "Show Sources"),
     ("Notebook (controls)", "r / k", "Retry / keep recovery copy"),
     ("Notebook", "x", "Export note as Markdown"),
@@ -411,7 +411,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         NOTEBOOK_SOURCES_HINT,
         "Show Sources",
     ),
-    ("Notes and Notebook", "Ctrl-x e", "Export note as Markdown"),
+    ("Notes and Notebook", "prefix+e", "Export note as Markdown"),
     ("Sources", EXPORT_HINT, "Export cited bibliography"),
     (
         "Notebook (editing)",
@@ -436,6 +436,7 @@ fn keycaps(keys: &str) -> Line<'static> {
 }
 
 pub(super) struct ShortcutHelp {
+    pub(super) prefix_key: PrefixKey,
     query: Search<()>,
     searching: bool,
     scroll: usize,
@@ -444,8 +445,9 @@ pub(super) struct ShortcutHelp {
 }
 
 impl ShortcutHelp {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(prefix_key: PrefixKey) -> Self {
         Self {
+            prefix_key,
             query: Search::new(String::new(), ()),
             searching: false,
             scroll: 0,
@@ -475,10 +477,9 @@ impl ShortcutHelp {
         let key_width = KEY_COLUMN_WIDTH.min(width / 2);
         let mut lines = Vec::new();
         let mut previous_group = "";
-        let prefix = format!("{} ", Prefix::LABEL);
 
         for &(group, shortcut, label) in BINDINGS {
-            let keys = shortcut.replace("prefix+", &prefix);
+            let keys = self.prefix_key.expand(shortcut);
             if !query.is_empty() {
                 let alias = if shortcut == "prefix+?" { "help" } else { "" };
                 let searchable = format!("{group} {shortcut} {keys} {label} {alias}")
@@ -705,7 +706,7 @@ impl ShortcutHelp {
         let [prefix, ..] = Self::shortcut_layout(Self::shortcut_modal_area(screen));
         let width = prefix
             .width
-            .min("Prefix: ".len() as u16 + Prefix::LABEL.len() as u16);
+            .min("Prefix: ".len() as u16 + self.prefix_key.label().len() as u16);
         Rect { width, ..prefix }
     }
 
@@ -724,7 +725,7 @@ impl ShortcutHelp {
         let [prefix, search, content, rule, footer] = Self::shortcut_layout(area);
         theme::draw_dialog(frame, area, "Keybindings");
         frame.render_widget(
-            Paragraph::new(format!("Prefix: {}", Prefix::LABEL)).style(theme::muted()),
+            Paragraph::new(format!("Prefix: {}", self.prefix_key.label())).style(theme::muted()),
             prefix,
         );
         self.draw_list(frame, search, content, true);
@@ -769,7 +770,7 @@ impl ShortcutHelp {
 
 #[test]
 fn dialog_search_modes() {
-    let mut help = ShortcutHelp::new();
+    let mut help = ShortcutHelp::new(PrefixKey::default());
     super::dialog_tests::assert_compact_footer(20, 10, "/  Search", |frame| help.draw(frame));
     help.searching = true;
     super::dialog_tests::assert_compact_footer(26, 12, "Enter  Apply", |frame| help.draw(frame));

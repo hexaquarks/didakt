@@ -923,6 +923,7 @@ impl Notebook {
         frame: &mut Frame,
         area: Rect,
         focused: bool,
+        prefix: super::keybindings::PrefixKey,
         title: impl Fn(&PaperId) -> Option<String>,
         draw_page: impl FnOnce(&mut Frame, Rect),
     ) {
@@ -983,7 +984,16 @@ impl Notebook {
         }
 
         let pending = self.editor_blocked();
-        let mut buttons = doc.buttons(pending);
+        let buttons = doc.buttons(pending);
+        let hints: Vec<_> = buttons
+            .iter()
+            .map(|(key, _, _)| prefix.expand(key))
+            .collect();
+        let mut buttons: Vec<_> = buttons
+            .into_iter()
+            .zip(&hints)
+            .map(|((_, label, action), hint)| (hint.as_str(), label, action))
+            .collect();
         if body.width < 43 && doc.typing {
             for (_, label, action) in &mut buttons {
                 if matches!(action, Control::Insert) {
@@ -1342,7 +1352,7 @@ impl Document {
                     Control::Insert,
                 ),
                 (
-                    if self.typing { "Ctrl-x e" } else { "e" },
+                    if self.typing { "prefix+e" } else { "e" },
                     "Export",
                     Control::ExportNote,
                 ),

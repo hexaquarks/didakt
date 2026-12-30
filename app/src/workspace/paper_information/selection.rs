@@ -22,6 +22,7 @@ pub(in crate::workspace) struct Selection {
     clicked: Option<(usize, Instant, u8)>,
     last_scroll: Option<Instant>,
     prefix: bool,
+    pub(in crate::workspace) prefix_key: crate::workspace::keybindings::PrefixKey,
 }
 
 impl Selection {
@@ -104,8 +105,8 @@ impl Selection {
     }
 
     pub fn step(&mut self, layout: &Layout, key: KeyEvent, start: usize) -> Option<usize> {
-        let begin = self.prefix && key.code == KeyCode::Char('v');
-        self.prefix = key.code == KeyCode::Char('x') && key.modifiers == KeyModifiers::CONTROL;
+        let begin = self.prefix && key.modifiers.is_empty() && key.code == KeyCode::Char('v');
+        self.prefix = self.prefix_key.matches(key);
         let extend = key.modifiers == KeyModifiers::SHIFT;
         if !(begin || extend || self.active && key.modifiers.is_empty()) {
             return None;

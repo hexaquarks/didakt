@@ -50,7 +50,7 @@ pub(super) struct Dialog {
     #[cfg(test)]
     opened: Option<String>,
     layout: RefCell<Layout>,
-    selection: Selection,
+    pub(super) selection: Selection,
     pub(super) copy_text: Cell<Rect>,
     pub(super) auto_copy: bool,
     text_requested: bool,

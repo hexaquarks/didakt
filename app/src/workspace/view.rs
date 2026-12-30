@@ -526,6 +526,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             frame,
             pane_with_shortcuts(inner),
             notebook_focused,
+            workspace.editor_settings.prefix_key,
             |id| {
                 workspace
                     .notebook_paper(id)

@@ -255,6 +255,16 @@ impl Workspace {
         }
         self.session_input();
 
+        // Recording owns even global shortcuts such as Quit.
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|dialog| dialog.recording())
+        {
+            self.handle_settings(Event::Key(key), self.screen.get());
+            return ControlFlow::Continue(());
+        }
+
         if let Some(dialog) = &mut self.about {
             if dialog.key(key) {
                 self.about = None;
@@ -350,7 +360,7 @@ impl Workspace {
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
-            match self.prefix.handle(key) {
+            match self.prefix.handle(key, self.editor_settings.prefix_key) {
                 PrefixInput::Action(KeyCode::Char('/')) => {
                     self.shortcuts = None;
                     self.open_workspace_actions();
@@ -376,7 +386,7 @@ impl Workspace {
         if self.handle_inbox_overlay(Event::Key(key)) {
             return ControlFlow::Continue(());
         }
-        match self.prefix.handle(key) {
+        match self.prefix.handle(key, self.editor_settings.prefix_key) {
             PrefixInput::Pending => return ControlFlow::Continue(()),
             PrefixInput::Action(KeyCode::Char('q')) => return self.request_quit(),
             PrefixInput::Action(KeyCode::Char(command)) => {
@@ -879,7 +889,7 @@ impl Workspace {
 
     pub(super) fn open_shortcut_help(&mut self) {
         self.graphics.get_mut().set_occluded(true);
-        self.shortcuts = Some(ShortcutHelp::new());
+        self.shortcuts = Some(ShortcutHelp::new(self.editor_settings.prefix_key));
     }
 
     pub fn cancel_pending_input(&mut self) {
@@ -2067,6 +2077,7 @@ impl Workspace {
             return;
         };
         dialog.auto_copy = self.editor_settings.auto_copy;
+        dialog.selection.prefix_key = self.editor_settings.prefix_key;
         if super::cite::requested(&event, dialog.cite.get()) {
             dialog.cancel_drag();
             let paper = dialog.paper.clone();

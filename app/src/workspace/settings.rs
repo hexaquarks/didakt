@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
@@ -17,7 +19,7 @@ use ratatui::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Workspace, shortcut_help::ShortcutHelp, workspace_state};
+use super::{Workspace, keybindings::PrefixKey, shortcut_help::ShortcutHelp, workspace_state};
 use crate::{
     assistant::ExplanationLevel,
     discovery::{OpenAlexQuota, Provider, Sources},
@@ -80,6 +82,7 @@ enum PdfFit {
 #[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct EditorSettings {
+    pub(super) prefix_key: PrefixKey,
     #[serde(default)]
     pub(super) include_without_pdf: bool,
     pub(super) input_mode: EditorInputMode,
@@ -106,6 +109,7 @@ pub(super) struct EditorSettings {
 impl Default for EditorSettings {
     fn default() -> Self {
         Self {
+            prefix_key: PrefixKey::default(),
             include_without_pdf: false,
             input_mode: EditorInputMode::default(),
             sources: Sources::default(),
@@ -198,6 +202,8 @@ enum Section {
 enum Control {
     Sidebar,
     Row(Preference),
+    Prefix,
+    Reset,
     Bindings,
     Source(Provider),
     ReadableOnly,
@@ -211,6 +217,7 @@ pub(super) struct SettingsDialog {
     picker: Option<ThemePicker>,
     focus: Control,
     section: Section,
+    recording: bool,
     bindings: ShortcutHelp,
     detail: Provider,
     general_scroll: RefCell<ListScroll>,
@@ -381,7 +388,8 @@ impl SettingsDialog {
             picker: None,
             focus: Control::Sidebar,
             section: Section::General,
-            bindings: ShortcutHelp::new(),
+            recording: false,
+            bindings: ShortcutHelp::new(draft.prefix_key),
             detail: Provider::OpenAlex,
             general_scroll: RefCell::default(),
             sources_scroll: RefCell::default(),
@@ -390,7 +398,49 @@ impl SettingsDialog {
         }
     }
 
+    pub(super) fn recording(&self) -> bool {
+        self.recording
+    }
+
+    fn set_prefix(&mut self, key: PrefixKey) {
+        self.recording = false;
+        self.error = None;
+        self.draft.prefix_key = key;
+        self.bindings.prefix_key = key;
+    }
+
+    fn capture(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
+
+        if key.code == KeyCode::Esc {
+            self.recording = false;
+            self.error = None;
+            return;
+        }
+
+        match PrefixKey::record(key) {
+            Ok(binding) => self.set_prefix(binding),
+            Err(message) => self.error = Some(message),
+        }
+    }
+
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        if self.recording {
+            match event {
+                Event::Key(key) => {
+                    self.capture(key);
+                    return None;
+                }
+                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    self.recording = false;
+                    self.error = None;
+                }
+                _ => return None,
+            }
+        }
+
         if self.picker.is_some() {
             self.handle_theme_picker(event, screen);
             return None;
@@ -421,10 +471,13 @@ impl SettingsDialog {
 
         match event {
             Event::Key(key) if key.modifiers == KeyModifiers::SHIFT && key.code == KeyCode::Tab => {
-                self.move_focus(KeyCode::BackTab);
+                self.move_focus(KeyCode::BackTab, screen);
             }
             Event::Key(key) if key.modifiers.is_empty() || key.code == KeyCode::BackTab => {
                 match key.code {
+                    KeyCode::Esc if matches!(self.focus, Control::Prefix | Control::Reset) => {
+                        self.select(Control::Sidebar);
+                    }
                     KeyCode::Esc => return Some(SettingsAction::Cancel),
                     KeyCode::Enter | KeyCode::Char(' ') => {
                         if screen.is_empty()
@@ -433,7 +486,7 @@ impl SettingsDialog {
                             return self.activate();
                         }
                     }
-                    code => self.move_focus(code),
+                    code => self.move_focus(code, screen),
                 }
             }
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
@@ -450,10 +503,17 @@ impl SettingsDialog {
 
     fn handle_bindings(&mut self, event: &Event, screen: Rect) -> bool {
         let layout = SettingsLayout::new(screen);
-        let area = with_marker_space(layout.content, layout.dialog);
+        let [_, _, area] = binding_areas(&layout);
         match event {
             Event::Key(key) if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) => return false,
-            Event::Key(key) if key.code == KeyCode::Char('/') && self.focus == Control::Sidebar => {
+            Event::Key(key)
+                if !area.is_empty()
+                    && key.code == KeyCode::Char('/')
+                    && matches!(
+                        self.focus,
+                        Control::Sidebar | Control::Prefix | Control::Reset
+                    ) =>
+            {
                 self.select(Control::Bindings);
                 if self.bindings.searching() {
                     return true;
@@ -529,21 +589,24 @@ impl SettingsDialog {
         match self.section {
             Section::General => Control::Row(Preference::InputMode),
             Section::Sources => Control::Source(self.detail),
-            Section::Keybindings => Control::Bindings,
+            Section::Keybindings => Control::Prefix,
         }
     }
 
-    fn move_focus(&mut self, key: KeyCode) {
+    fn move_focus(&mut self, key: KeyCode, screen: Rect) {
         use Control::*;
 
         let target = match key {
             KeyCode::Tab => match self.focus {
                 Sidebar => self.content_focus(),
+                Prefix | Reset => Bindings,
                 Cancel | Apply => Sidebar,
                 _ => Cancel,
             },
             KeyCode::BackTab => match self.focus {
                 Sidebar => Apply,
+                Cancel | Apply if self.section == Section::Keybindings => Bindings,
+                Bindings => Prefix,
                 Cancel | Apply => self.content_focus(),
                 _ => Sidebar,
             },
@@ -552,7 +615,9 @@ impl SettingsDialog {
             KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l') => {
                 let right = matches!(key, KeyCode::Right | KeyCode::Char('l'));
                 match self.focus {
-                    Sidebar | Cancel | Apply => return self.move_within_section(right),
+                    Sidebar | Prefix | Reset | Cancel | Apply => {
+                        return self.move_within_section(right);
+                    }
                     Row(row) => return self.step_choice(row, right),
                     _ => return,
                 }
@@ -563,7 +628,14 @@ impl SettingsDialog {
             }
             _ => return,
         };
-        self.select(target);
+        if target == Bindings
+            && !screen.is_empty()
+            && binding_areas(&SettingsLayout::new(screen))[2].is_empty()
+        {
+            self.select(if key == KeyCode::Tab { Cancel } else { Prefix });
+        } else {
+            self.select(target);
+        }
     }
 
     fn move_within_section(&mut self, forward: bool) {
@@ -593,6 +665,8 @@ impl SettingsDialog {
                 }
             }
             ReadableOnly if !forward => Source(*providers::ORDER.last().unwrap()),
+            Prefix if forward => Reset,
+            Reset if !forward => Prefix,
             Cancel if forward => Apply,
             Apply if !forward => Cancel,
             _ => return,
@@ -618,7 +692,15 @@ impl SettingsDialog {
         } else if self.section == Section::General {
             self.click_general(layout.content, point);
         } else if self.section == Section::Keybindings {
-            return None;
+            let [prefix, reset, _] = binding_areas(&layout);
+            if prefix.contains(point) {
+                self.select(Control::Prefix);
+            } else if reset.contains(point) {
+                self.select(Control::Reset);
+            } else {
+                return None;
+            }
+            return self.activate();
         } else if providers::pdf_row(&layout).contains(point) {
             self.select(Control::ReadableOnly);
             return self.activate();
@@ -638,7 +720,9 @@ impl SettingsDialog {
     fn focus_area(&self, layout: &SettingsLayout) -> Rect {
         match self.focus {
             Control::Sidebar => layout.sidebar[self.section as usize],
-            Control::Bindings => with_marker_space(layout.content, layout.dialog),
+            Control::Prefix => binding_areas(layout)[0],
+            Control::Reset => binding_areas(layout)[1],
+            Control::Bindings => binding_areas(layout)[2],
             Control::ReadableOnly => providers::pdf_row(layout),
             Control::Source(provider) => {
                 self.provider_rows(layout).options[providers::index(provider)]
@@ -666,6 +750,11 @@ impl SettingsDialog {
             }
             Control::Cancel => return Some(SettingsAction::Cancel),
             Control::Apply => return Some(SettingsAction::Apply(self.draft)),
+            Control::Prefix => {
+                self.recording = true;
+                self.error = None;
+            }
+            Control::Reset => self.set_prefix(PrefixKey::default()),
             Control::Bindings => return None,
         }
         None
@@ -686,7 +775,8 @@ impl SettingsDialog {
             hover.paint_all(frame, self.provider_rows(&layout).options);
             hover.paint_all(frame, [providers::pdf_row(&layout)]);
         } else if self.section == Section::Keybindings {
-            let area = with_marker_space(layout.content, layout.dialog);
+            let [prefix, reset, area] = binding_areas(&layout);
+            hover.paint_all(frame, [prefix, reset]);
             self.bindings.hover_settings(frame, hover, area);
         } else {
             self.hover_general(frame, hover, layout.content);
@@ -727,7 +817,19 @@ impl SettingsDialog {
             Section::Sources => self.draw_sources(frame, &layout, quota),
             Section::General => self.draw_general(frame, layout.content),
             Section::Keybindings => {
-                let area = with_marker_space(layout.content, layout.dialog);
+                let [prefix, reset, area] = binding_areas(&layout);
+                let value = if self.recording {
+                    "Press keys…"
+                } else {
+                    self.draft.prefix_key.label()
+                };
+                draw_control(
+                    frame,
+                    prefix,
+                    &format!("Prefix key  {value}"),
+                    self.focus == Control::Prefix,
+                );
+                draw_control(frame, reset, "Reset", self.focus == Control::Reset);
                 self.bindings
                     .draw_settings(frame, area, self.focus == Control::Bindings);
             }
@@ -758,6 +860,8 @@ impl SettingsDialog {
             Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
             Control::Bindings if self.bindings.searching() => "Filter",
             Control::Bindings => "Search",
+            Control::Prefix => "Record",
+            Control::Reset => "Reset",
             Control::Sidebar => "Open",
         };
         let mut hints = layout.hints;
@@ -767,13 +871,15 @@ impl SettingsDialog {
                 hints.width = checkbox.x.saturating_sub(hints.x);
             }
         }
-        let escape = if self.focus == Control::Bindings && self.bindings.searching() {
+        let escape = if self.recording {
+            "Cancel"
+        } else if self.focus == Control::Bindings && self.bindings.searching() {
             "Clear"
         } else {
             "Back"
         };
         let keys = [("Enter", action), ("Esc", escape)];
-        let visible = !self.focus_area(&layout).is_empty();
+        let visible = !self.recording && !self.focus_area(&layout).is_empty();
         theme::draw_keys(
             frame,
             hints,
@@ -826,7 +932,11 @@ impl SettingsDialog {
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
         match self.focus {
             // General rows and action buttons render their own pointers.
-            Control::Row(_) | Control::Cancel | Control::Apply => return,
+            Control::Row(_)
+            | Control::Prefix
+            | Control::Reset
+            | Control::Cancel
+            | Control::Apply => return,
             // The vertical menu already marks the focused item.
             Control::Sidebar if !layout.divider.is_empty() => {
                 return;
@@ -859,6 +969,23 @@ impl SettingsDialog {
         let marker = Rect::new(x, area.y, 1, 1);
         frame.render_widget(Line::raw(pointer), marker);
     }
+}
+
+fn binding_areas(layout: &SettingsLayout) -> [Rect; 3] {
+    let area = with_marker_space(layout.content, layout.dialog);
+    let [row, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)])
+        .spacing(u16::from(area.height >= SECTION_HEIGHT))
+        .areas(area);
+    let prefix_width = "  Prefix key  Press keys…  ".chars().count() as u16;
+    let reset_width = "  Reset  ".len() as u16;
+    let [prefix, reset, _] = Layout::horizontal([
+        Constraint::Length(prefix_width),
+        Constraint::Length(reset_width),
+        Constraint::Min(0),
+    ])
+    .spacing(1)
+    .areas(row);
+    [prefix, reset, list]
 }
 
 fn draw_rule(frame: &mut Frame, column: Rect, y: u16) {
@@ -916,11 +1043,16 @@ impl Workspace {
             settings.save(path, self.editor_settings)?;
         }
 
-        let updated_theme = EditorSettings {
+        if settings.prefix_key != self.editor_settings.prefix_key {
+            self.prefix.cancel();
+        }
+
+        let display_settings = EditorSettings {
+            prefix_key: settings.prefix_key,
             theme: settings.theme,
             ..self.editor_settings
         };
-        if settings == updated_theme {
+        if settings == display_settings {
             self.editor_settings = settings;
             return Ok(());
         }
@@ -1016,7 +1148,7 @@ mod tests {
             (Up, EuropePmc),
             (Up, Arxiv),
         ] {
-            dialog.move_focus(key);
+            dialog.move_focus(key, Rect::ZERO);
             assert!(
                 dialog.focus == Source(expected),
                 "unexpected focus after {key:?}"
@@ -1035,7 +1167,7 @@ mod tests {
         let wide = Rect::new(0, 0, 100, 24);
         assert!(dialog.focus == Control::Sidebar);
         dialog.handle(enter, wide);
-        assert!(dialog.focus == Control::Bindings);
+        assert!(dialog.focus == Control::Prefix);
     }
 
     #[test]

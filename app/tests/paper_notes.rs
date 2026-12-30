@@ -346,7 +346,7 @@ fn notebook_conflict_keeps_recovery_available_without_leaving_the_editor() {
     });
 
     let editor = screen(&workspace);
-    assert!(editor.contains("Ctrl-x y  Keep recovery copy"), "{editor}");
+    assert!(editor.contains("Ctrl+x y  Keep recovery copy"), "{editor}");
     assert!(!editor.contains("Preview"), "{editor}");
 
     prefix(&mut workspace, 'a');
@@ -446,7 +446,7 @@ fn notebook_autosaves_the_latest_keyboard_and_paste_edits_without_leaving_the_ed
             .is_ok_and(|text| text == "A finding!")
     });
     wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("Ctrl-x g")
+        screen(workspace).contains("Ctrl+x g")
     });
     assert!(workspace.handle_paste(" More detail.".into()));
     wait_for(&mut workspace, |_| {
@@ -1634,7 +1634,7 @@ fn notebook_editor_autosaves_before_following_a_source() {
     assert!(workspace.handle_paste(markdown.into()));
     prefix(&mut workspace, 'v');
     let editor = screen(&workspace);
-    assert!(!editor.contains("Ctrl-x b"), "{editor}");
+    assert!(!editor.contains("Ctrl+x b"), "{editor}");
     assert!(!editor.contains("Preview"), "{editor}");
 
     click_label_at(&mut workspace, "Sources", Rect::new(0, 0, 58, 18));
@@ -1928,11 +1928,11 @@ fn reader_notes_retry_reloads_a_previously_unreadable_draft() {
 
     fs::remove_dir(&path).unwrap();
     fs::write(&path, "Recovered text").unwrap();
-    click_label(&mut workspace, "Ctrl-x b  Retry");
+    click_label(&mut workspace, "Ctrl+x b  Retry");
 
     let restored = screen(&workspace);
     assert!(restored.contains("Recovered text"));
-    assert!(!restored.contains("Ctrl-x b"));
+    assert!(!restored.contains("Ctrl+x b"));
 }
 
 #[test]
@@ -1953,7 +1953,7 @@ fn reader_actions_follow_the_clicked_pane_and_preserve_editor_keys() {
 
         toggle_notes(&mut workspace);
         let editor = screen_at(&workspace, area.width, area.height);
-        assert!(!editor.contains("Ctrl-x b"), "{editor}");
+        assert!(!editor.contains("Ctrl+x b"), "{editor}");
 
         type_text(&mut workspace, "a ");
         prefix(&mut workspace, 'b');
@@ -1972,7 +1972,7 @@ fn reader_actions_follow_the_clicked_pane_and_preserve_editor_keys() {
         assert!(!pdf_menu.contains("Insert link"));
         press(&mut workspace, KeyCode::Esc);
 
-        click_label_at(&mut workspace, "Ctrl-x a  Actions", area);
+        click_label_at(&mut workspace, "Ctrl+x a  Actions", area);
         assert!(screen(&workspace).contains("Insert link to PDF page 1"));
         press(&mut workspace, KeyCode::Esc);
         click_label_at(&mut workspace, "Esc  Normal", area);
@@ -2706,7 +2706,7 @@ fn vim_escape_in_reader_notes_keeps_focus_until_tab_or_a_pdf_click() {
         assert!(normal.contains("VIM NORMAL"), "{normal}");
         if width == 58 {
             assert!(!normal.contains("Back"), "{normal}");
-            assert!(normal.contains("Ctrl-x p"), "{normal}");
+            assert!(normal.contains("Ctrl+x p"), "{normal}");
         }
 
         press(&mut workspace, KeyCode::Esc);

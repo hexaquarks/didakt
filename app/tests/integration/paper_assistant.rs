@@ -554,7 +554,7 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
         .find_map(|(row, line)| {
             let (before, _) = line
                 .trim_start_matches('"')
-                .split_once("Ctrl-x e  Explain")?;
+                .split_once("Ctrl+x e  Explain")?;
             Some((row as u16, Line::raw(before).width() as u16))
         })
         .expect("Chat footer");
@@ -569,7 +569,7 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
 
     let pending = render_at(&workspace, area.width, area.height);
     assert_eq!(pending.matches("Esc  Cancel").count(), 1, "{pending}");
-    assert!(!pending.contains("Ctrl-x e  Explain"));
+    assert!(!pending.contains("Ctrl+x e  Explain"));
 
     let compact = render_at(&workspace, 30, 18);
     assert!(compact.contains("Esc Cancel PDF"), "{compact}");
@@ -660,7 +660,7 @@ fn compact_draft_shows_the_full_question_before_submission() {
         .find(|row| row.contains("Esc"))
         .expect("local shortcuts");
     let controls = shortcuts.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(controls.contains("Esc Back Ctrl-x p PDF"), "{screen}");
+    assert!(controls.contains("Esc Back Ctrl+x p PDF"), "{screen}");
     assert!(rows.next().unwrap().contains("────"), "{screen}");
     assert!(requests.try_recv().is_err());
 

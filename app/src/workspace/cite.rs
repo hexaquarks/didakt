@@ -104,6 +104,7 @@ impl Workspace {
         };
 
         dialog.auto_copy = self.editor_settings.auto_copy;
+        dialog.selection.prefix_key = self.editor_settings.prefix_key;
         match dialog.handle(event) {
             Action::Stay => {}
             Action::Close => self.cite = None,

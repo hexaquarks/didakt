@@ -158,9 +158,9 @@ def exercise(binary, directory, capture_directory):
 
         # Dismissing Help must not make a literal bracket wait for another key.
         press("C-x", "?")
-        expect("Keybindings", "Ctrl-x H/J/K/L", before_enter=True)
+        expect("Keybindings", "Ctrl+x H/J/K/L", before_enter=True)
         press("Escape")
-        expect("Type a question", absent=("Ctrl-x H/J/K/L",), before_enter=True)
+        expect("Type a question", absent=("Ctrl+x H/J/K/L",), before_enter=True)
         type_text("[")
         expect("› [", before_enter=True)
         press("BSpace")
@@ -235,7 +235,7 @@ def exercise(binary, directory, capture_directory):
         capture("before-enter")
 
         press("C-x", "?")
-        expect("Keybindings", "Ctrl-x H/J/K/L", before_enter=True)
+        expect("Keybindings", "Ctrl+x H/J/K/L", before_enter=True)
 
         # Help brackets clipboard input so pasted keys cannot trigger shortcuts.
         assert bracketed_paste_enabled()
@@ -245,7 +245,7 @@ def exercise(binary, directory, capture_directory):
         expect(
             edited_prefix + first_line,
             last_line,
-            absent=("Ctrl-x H/J/K/L", "ignored clipboard"),
+            absent=("Ctrl+x H/J/K/L", "ignored clipboard"),
             before_enter=True,
         )
         assert bracketed_paste_enabled()
@@ -284,7 +284,7 @@ if __name__ == "__main__":
         directory = Path(temporary)
         exercise(build_fixture_runner(directory), directory, args.capture_dir)
 
-    print("Detached PTY verified Ctrl-x i changed the level and preserved the Unicode draft and caret.")
+    print("Detached PTY verified Ctrl+x i changed the level and preserved the Unicode draft and caret.")
     print("Both pasted Unicode lines remained editable, with no request before explicit Enter.")
     print("The mock App Server and saved transcript both contain the exact question.")
     print("A buffered fixture key was discarded when its masked dialog closed.")
