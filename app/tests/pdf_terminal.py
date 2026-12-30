@@ -1347,6 +1347,16 @@ def test_herdr_seam_separates_retained_placements(binary, profile):
         terminal.quit()
 
 
+def placed_page_pixels(frame):
+    # A thumbnail, logo or chat illustration can upload before the PDF in the same frame.
+    (placement,) = herdr_placements(frame)
+    for header, pixels in graphics(frame):
+        if header.get(b"i") == placement[b"i"]:
+            return pixels
+
+    raise AssertionError("The placed PDF page was not uploaded")
+
+
 def test_herdr_dialog_restores_the_native_placement(binary, profile):
     create_profile(profile)
     with launch(binary, profile, rows=45, columns=154, herdr=True) as terminal:
@@ -1364,7 +1374,7 @@ def test_herdr_dialog_restores_the_native_placement(binary, profile):
         help_frame = terminal.wait(help_complete)
         assert "▀".encode() in opened
         assert herdr_placements(help_frame)
-        assert_dimmed_page(graphic(opened), graphic(help_frame))
+        assert_dimmed_page(placed_page_pixels(opened), placed_page_pixels(help_frame))
 
         terminal.send(b"\x1b")
         restored = terminal.wait(herdr_placement_frame)
@@ -1411,6 +1421,29 @@ def test_hidpi_reader_uploads_the_full_cell_grid_after_zoom(binary, profile):
         terminal.quit()
 
 
+def test_herdr_reader_sidebar_restores_the_page(binary, profile):
+    create_profile(profile, source="continuous-pages.pdf")
+    click_sidebar = b"\x1b[<0;138;2M\x1b[<0;138;2m"
+
+    with launch(binary, profile, rows=32, columns=144, herdr=True) as terminal:
+        opened = terminal.wait_frame(herdr_placement_frame)
+        (original,) = herdr_placements(opened)
+        original_width = int(original[b"c"])
+        pixels = placed_page_pixels(opened)
+
+        def wider_page(frame):
+            return any(int(item[b"c"]) > original_width for item in herdr_placements(frame))
+
+        terminal.send(click_sidebar)
+        expanded = terminal.wait_frame(wider_page)
+        assert len(placed_page_pixels(expanded)) > len(pixels)
+
+        terminal.send(click_sidebar)
+        terminal.wait_frame(lambda frame: original in herdr_placements(frame))
+        terminal.send(FOCUS_PDF)
+        terminal.quit()
+
+
 def test_herdr_resize_replays_placement_after_clear(binary, profile):
     create_profile(profile, page=2)
     with launch(binary, profile, herdr=True, rows=40) as terminal:
@@ -1421,7 +1454,7 @@ def test_herdr_resize_replays_placement_after_clear(binary, profile):
         resized = terminal.wait(herdr_placement_frame)
         (restored,) = herdr_placements(resized)
         assert placement == restored, "The resize should keep the same page geometry"
-        assert graphic(resized) == graphic(opened), "The clear must replay the original page pixels"
+        assert placed_page_pixels(resized) == placed_page_pixels(opened), "Resize changed the PDF pixels"
         terminal.quit()
 
 
@@ -2091,6 +2124,7 @@ if __name__ == "__main__":
             test_herdr_seam_separates_retained_placements,
             test_herdr_dialog_restores_the_native_placement,
             test_hidpi_reader_uploads_the_full_cell_grid_after_zoom,
+            test_herdr_reader_sidebar_restores_the_page,
             test_herdr_resize_replays_placement_after_clear,
             test_text_extraction_failure_keeps_the_raster_reader,
             *tmux_tests,
