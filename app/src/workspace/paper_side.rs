@@ -17,6 +17,7 @@ fn separator(area: Rect) -> &'static str {
 
 const HIDE_SIDEBAR: &str = " Hide sidebar ";
 const SHOW_SIDEBAR: &str = " Show sidebar ";
+pub(super) const SHORT_TOGGLE_WIDTH: u16 = " Hide ".len() as u16;
 pub(super) const TOGGLE_WIDTH: u16 = HIDE_SIDEBAR.len() as u16;
 
 const MODES: [PaperSideMode; 3] = [
@@ -185,7 +186,12 @@ impl super::Workspace {
             .fg(theme::ACCENT)
             .bg(theme::RAISED_BUTTON)
             .bold();
-        let label = if shown { HIDE_SIDEBAR } else { SHOW_SIDEBAR };
+        let label = match (shown, area.width == SHORT_TOGGLE_WIDTH) {
+            (true, true) => " Hide ",
+            (false, true) => " Show ",
+            (true, false) => HIDE_SIDEBAR,
+            (false, false) => SHOW_SIDEBAR,
+        };
         frame.render_widget(Line::styled(label, style), area);
         if !self.overlay_open() {
             self.hover.borrow().paint(frame, area);
