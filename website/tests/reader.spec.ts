@@ -446,6 +446,7 @@ test('playground keys filter by action or sequence and recover from no matches',
 });
 
 test('collapse the reader sidebar and reopen Notes from the keyboard', async ({ page, isMobile }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await start(page);
     const sidebar = page.locator('.side-pane');
     if (isMobile) {

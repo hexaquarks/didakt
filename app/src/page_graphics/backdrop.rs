@@ -74,7 +74,9 @@ impl Backdrop {
             self.pages.insert(key, page);
         }
 
-        if let Some(page @ PreparedPage::Kitty { .. }) = self.pages.get_mut(&key) {
+        if key == slice.key
+            && let Some(page @ PreparedPage::Kitty { .. }) = self.pages.get_mut(&key)
+        {
             page.draw_slice(
                 frame,
                 area,

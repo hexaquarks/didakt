@@ -4,7 +4,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::Focus;
+use super::{Focus, slide::Slide};
 use crate::theme;
 
 fn separator(area: Rect) -> &'static str {
@@ -140,7 +140,8 @@ impl super::Workspace {
             return;
         }
 
-        if self.workspace_layout(self.screen.get()).chat.is_empty() {
+        let before = self.workspace_layout(self.screen.get());
+        if before.chat.is_empty() {
             self.pane_drag = None;
             self.zoom = None;
             self.reveal_reader_sidebar();
@@ -153,6 +154,25 @@ impl super::Workspace {
                 reader.sidebar_override = Some(false);
             }
             self.leave_reader_sidebar();
+        }
+
+        self.start_sidebar_slide(before.chat);
+    }
+
+    pub(super) fn start_sidebar_slide(&mut self, previous: Rect) {
+        let layout = self.workspace_layout(self.screen.get());
+        let pane = if previous.is_empty() {
+            layout.chat
+        } else {
+            previous
+        };
+        if pane.is_empty() || pane.x <= layout.paper.x || pane.y != layout.paper.y {
+            return;
+        }
+
+        if let Some(reader) = &mut self.reader {
+            let previous = reader.sidebar_slide.map(|(_, slide)| slide);
+            reader.sidebar_slide = Some((pane, Slide::start(previous)));
         }
     }
 

@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
@@ -12,9 +10,8 @@ use ratatui_textarea::TextArea;
 
 use super::annotations::Annotations;
 use super::{Focus, Reader, Sections, Workspace, theme};
+use crate::workspace::slide::{self, Slide};
 use crate::workspace::view::{draw_pane_border, pane_content};
-
-const SLIDE: Duration = Duration::from_millis(160);
 
 #[derive(Default)]
 pub(in crate::workspace::reader) struct Drawer {
@@ -28,7 +25,7 @@ pub(in crate::workspace::reader) struct Drawer {
     annotations_tab: Rect,
     parked: bool,
     query: TextArea<'static>,
-    slide: Option<Instant>,
+    slide: Option<Slide>,
     area: Rect,
     extension: Rect,
     filter: Rect,
@@ -44,7 +41,7 @@ impl Drawer {
 
     pub(super) fn poll(&mut self) -> bool {
         let changed = self.sections.poll() | self.annotations.poll();
-        if self.slide.is_some_and(|start| start.elapsed() >= SLIDE) {
+        if self.slide.is_some_and(Slide::finished) {
             self.slide = None;
             return true;
         }
@@ -87,9 +84,7 @@ impl Drawer {
             self.annotations.hide();
         }
         self.editing = false;
-        let now = Instant::now();
-        let elapsed = self.slide.map_or(SLIDE, |start| now.duration_since(start));
-        self.slide = Some(now - SLIDE.saturating_sub(elapsed));
+        self.slide = Some(Slide::start(self.slide));
         if self.open && !self.showing_annotations {
             match &mut self.sections {
                 Sections::Ready(tree) => tree.reveal_current(),
@@ -100,17 +95,14 @@ impl Drawer {
     }
 
     pub(super) fn layout(&mut self, pane: Rect, top: u16, page_top: u16, document_x: u16) {
-        let progress = self.slide.map_or(1.0, |start| {
-            (start.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0)
-        });
-        let t = if self.open { progress } else { 1.0 - progress };
+        let t = self
+            .slide
+            .map_or(f32::from(self.open), |slide| slide.progress(self.open));
         self.layout_at(pane, top, page_top, document_x, t);
     }
 
     fn layout_at(&mut self, pane: Rect, top: u16, page_top: u16, document_x: u16, t: f32) {
-        let eased = t * t * (3.0 - 2.0 * t);
-        let reveal = |width: u16| (eased * f32::from(width)).round() as u16;
-        let offset = reveal(pane.x);
+        let offset = slide::reveal(pane.x, t);
         let left = pane.x - offset;
         self.extension = Rect::new(left, pane.y, offset, pane.height);
 
@@ -139,7 +131,7 @@ impl Drawer {
         );
         let x = left + 1;
         let width = if pane.x == 0 {
-            reveal(self.area.width)
+            slide::reveal(self.area.width, t)
         } else {
             right.saturating_sub(x)
         };

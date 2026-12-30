@@ -996,8 +996,13 @@ impl Workspace {
         match dialog.handle(event, screen) {
             Some(SettingsAction::Cancel) => self.settings = None,
             Some(SettingsAction::Apply(settings)) => {
+                let sidebar = self.workspace_layout(screen).chat;
                 if self.apply_settings(settings).is_ok() {
                     self.settings = None;
+                    if sidebar.is_empty() != self.workspace_layout(screen).chat.is_empty() {
+                        self.start_sidebar_slide(sidebar);
+                    }
+
                     if let Some(picker) = &mut self.provider_picker {
                         picker.refresh(settings.sources);
                     }

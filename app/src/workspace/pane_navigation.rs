@@ -40,10 +40,6 @@ impl Workspace {
             return;
         }
 
-        if focus == Focus::Assistant && !self.reader_sidebar_visible() {
-            self.reveal_reader_sidebar();
-        }
-
         let previous = self.focus.get();
         if focus == previous {
             return;
@@ -73,6 +69,11 @@ impl Workspace {
 
         self.zoom = None;
         self.focus.set(focus);
+
+        if focus == Focus::Assistant && !self.reader_sidebar_visible() {
+            self.reveal_reader_sidebar();
+            self.start_sidebar_slide(Rect::ZERO);
+        }
     }
 
     pub(super) fn cycle_pane(&mut self, reverse: bool) {

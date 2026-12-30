@@ -349,6 +349,8 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         }
     }
     workspace.draw_tabs(frame, &layout);
+    let sliding = draw_sliding_sidebar(frame, &mut layout, workspace);
+    workspace.graphics.borrow_mut().sidebar_sliding = sliding;
     if workspace.browse.is_some() {
         workspace.dashboard.hide();
         let focused = workspace.focus.get() == Focus::Content;
@@ -370,7 +372,11 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             footer::place(workspace, &mut layout);
         }
 
-        draw_right_pane(frame, &layout, workspace);
+        if !sliding {
+            draw_right_pane(frame, &layout, workspace, !workspace.overlay_open());
+        } else {
+            layout.side_footer = PaneFooter::default();
+        }
     }
 
     for footer in layout.footers() {
@@ -640,7 +646,61 @@ fn paper_list_content(pane: Rect, available: Rect) -> Rect {
     below_header(available, theme::pane_inset(pane_content(pane)).vertical)
 }
 
-fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace) {
+// Paint the full-width sidebar before the paper. Moving the finished rows keeps
+// the editor, transcript and footer from wrapping differently on every frame.
+fn draw_sliding_sidebar(
+    frame: &mut Frame,
+    layout: &mut WorkspaceLayout,
+    workspace: &Workspace,
+) -> bool {
+    let Some((pane, slide)) = workspace
+        .reader
+        .as_ref()
+        .and_then(|reader| reader.sidebar_slide)
+    else {
+        return false;
+    };
+    if workspace.overlay_open()
+        || workspace.browse.is_some()
+        || workspace.zoom.is_some()
+        || pane.right() != frame.area().right()
+        || pane.y != layout.paper.y
+        || pane.height != layout.paper.height
+        || pane.x <= layout.paper.x
+        || (!layout.chat.is_empty() && layout.chat != pane)
+    {
+        return false;
+    }
+
+    let progress = slide.progress(!layout.chat.is_empty());
+    let width = super::slide::reveal(pane.width, progress);
+    let offset = pane.width - width;
+    layout.chat = pane;
+    layout.paper.width = pane.x + offset - layout.paper.x;
+    workspace.reader_pane.set(layout.paper);
+    footer::place(workspace, layout);
+    draw_right_pane(frame, layout, workspace, false);
+    layout.side_footer.draw(frame);
+
+    let buffer = frame.buffer_mut();
+    for row in pane.rows() {
+        let start = buffer.index_of(row.x, row.y);
+        let cells = &mut buffer.content[start..start + usize::from(row.width)];
+        cells.rotate_right(usize::from(offset));
+        for cell in &mut cells[..usize::from(offset)] {
+            cell.reset();
+            cell.set_style(theme::text());
+        }
+    }
+    true
+}
+
+fn draw_right_pane(
+    frame: &mut Frame,
+    layout: &WorkspaceLayout,
+    workspace: &Workspace,
+    interactive: bool,
+) {
     let area = layout.content_pane(layout.chat);
     if area.is_empty() {
         return;
@@ -661,7 +721,7 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
             .unwrap_or(requested)
             .page
     });
-    let accepts_input = focused && !workspace.overlay_open();
+    let accepts_input = focused && interactive;
     if workspace.showing_citations() {
         let source = workspace.reader.as_ref().map(|reader| &reader.paper.id);
         workspace.citations.draw(
@@ -671,7 +731,7 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
             source,
             &workspace.pdf_loading,
         );
-        if !workspace.overlay_open() {
+        if interactive {
             workspace
                 .citations
                 .hover_papers(frame, &workspace.hover.borrow());
@@ -700,7 +760,7 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
     if current_page.is_some() {
         let heading = paper_side_heading(workspace, area);
         paper_side::draw_heading(frame, heading, active);
-        if !workspace.overlay_open() {
+        if interactive {
             let hover = workspace.hover.borrow();
             if workspace.notes.visible {
                 workspace.notes.hover_page_links(frame, &hover);

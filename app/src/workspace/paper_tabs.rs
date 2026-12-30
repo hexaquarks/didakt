@@ -238,6 +238,7 @@ impl Workspace {
         let mut reader = self.reader.take()?;
         self.cancel_reader_citations();
         reader.leave_pages();
+        reader.sidebar_slide = None;
         let id = reader.paper.id.clone();
 
         // Switching or closing a tab can bypass the normal citation return.

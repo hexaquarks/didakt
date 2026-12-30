@@ -492,7 +492,13 @@
             {/if}
         </div>
         {#if reading}
-            <div hidden={!w.sidebarVisible} class="side-pane" tabindex="-1" data-pane="side">
+            <div
+                hidden={!w.sidebarVisible}
+                inert={!w.sidebarVisible}
+                class="side-pane"
+                tabindex="-1"
+                data-pane="side"
+            >
                 {#key w.activeId}
                     <Side bind:this={side} />
                 {/key}

@@ -1432,7 +1432,11 @@ def test_herdr_reader_sidebar_restores_the_page(binary, profile):
         pixels = placed_page_pixels(opened)
 
         def wider_page(frame):
-            return any(int(item[b"c"]) > original_width for item in herdr_placements(frame))
+            # Sliding reuses the original upload until the final width is ready.
+            return any(
+                item[b"i"] != original[b"i"] and int(item[b"c"]) > original_width
+                for item in herdr_placements(frame)
+            )
 
         terminal.send(click_sidebar)
         expanded = terminal.wait_frame(wider_page)

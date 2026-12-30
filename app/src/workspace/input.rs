@@ -996,6 +996,16 @@ impl Workspace {
             return true;
         }
 
+        // Only the stationary tab strip and tree have stable hit targets during a slide.
+        if !self.overlay_open()
+            && let Some((pane, _)) = self.reader.as_ref().and_then(|reader| reader.sidebar_slide)
+            && mouse.row >= pane.y
+            && mouse.row < pane.bottom()
+            && mouse.column >= self.reader_pane.get().x
+        {
+            return true;
+        }
+
         if let Some(dialog) = &mut self.about {
             if mouse.kind == MouseEventKind::Moved {
                 return self.update_mouse_hover(mouse, screen);

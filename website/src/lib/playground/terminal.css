@@ -10,7 +10,8 @@
     --gutter: 8px;
     --extension: 0px;
     --tree: 17.5%;
-    --side: 37%;
+    --side-percent: 37;
+    --side: calc(var(--side-percent) * 1%);
 
     position: relative;
     display: flex;
@@ -139,6 +140,42 @@
 
 .terminal.reading .main-pane.full-reader {
     grid-column-end: -1;
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 801px) and (min-height: 541px),
+    (prefers-reduced-motion: no-preference) and (min-width: 1101px) {
+    .terminal.reading .terminal-workspace {
+        container-type: inline-size;
+        overflow-x: clip;
+        --slide: 145ms ease-out;
+    }
+
+    .terminal.reading .main-pane {
+        grid-column-end: -1;
+        margin-right: calc(var(--side-percent) * 1cqw + var(--gutter));
+        transition: margin-right var(--slide);
+    }
+
+    .terminal.reading .main-pane.full-reader {
+        margin-right: 0;
+    }
+
+    .terminal.reading .side-pane {
+        transition:
+            translate var(--slide),
+            display var(--slide) allow-discrete;
+    }
+
+    .terminal.reading .side-pane[hidden] {
+        translate: 100%;
+        pointer-events: none;
+    }
+
+    @starting-style {
+        .terminal.reading .side-pane {
+            translate: 100%;
+        }
+    }
 }
 
 .terminal .toggle-sidebar {
@@ -327,7 +364,7 @@
 @media (min-width: 801px) and (max-width: 1100px) and (min-height: 541px) {
     .terminal {
         --tree: 194px;
-        --side: 39%;
+        --side-percent: 39;
     }
 
     .terminal.reading:not([data-pane-active='tree']) .terminal-workspace {
@@ -343,6 +380,7 @@
 
     .terminal.reading[data-pane-active='tree'] .main-pane {
         grid-column: 2 / -1;
+        margin-right: 0;
     }
 
     .terminal.reading .tree-button {
