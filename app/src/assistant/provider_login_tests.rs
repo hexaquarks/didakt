@@ -2283,6 +2283,10 @@ fn copilot_device_login_retries_an_empty_catalog_and_routes_auto_after_restart()
             .env_clear()
             .env(CHILD, directory.path())
             .env("HOME", directory.path())
+            .env(
+                "PATH",
+                env::var_os("PATH").expect("Python 3 must be on PATH"),
+            )
             .env("COPILOT_CLI_PATH", PEER)
             .env("GH_TOKEN", "must-not-reach-runtime");
 

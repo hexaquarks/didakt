@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -I
+#!/usr/bin/env -S python3 -I
 """Offline Copilot SDK peer for the synthetic spectrum paper."""
 
 import json
@@ -135,8 +135,11 @@ class Peer:
 
 
 def main():
+    assert sys.flags.isolated
+    assert "PATH" in os.environ
     assert sys.argv[1:] == ["--server", "--stdio", "--no-auto-update"]
     assert "GH_TOKEN" not in os.environ
+
     peer = Peer()
     stream = sys.stdin.buffer
     while header := stream.readline():
