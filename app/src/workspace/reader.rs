@@ -644,7 +644,7 @@ impl Reader {
         } else if let Some((message, _)) = graphics.selection_status() {
             Line::styled(message, theme::title(false))
         } else if graphics.highlights_unreadable() {
-            Line::raw("Highlights unavailable").fg(theme::ERROR)
+            Line::raw("Annotations unavailable").fg(theme::ERROR)
         } else {
             Line::default()
         };

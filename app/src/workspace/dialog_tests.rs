@@ -129,7 +129,7 @@ fn capture_and_confirmation_dialogs() {
     let capture = Capture::page(paper(), NonZeroUsize::MIN, "An excerpt", Vec::new());
     assert_dialog("Send page to notebook", "Esc", |frame| capture.draw(frame));
     let clear = Confirmation::clear_highlights(paper().id, 8);
-    assert_dialog("Clear highlights?", "Enter", |frame| clear.draw(frame));
+    assert_dialog("Clear annotations?", "Enter", |frame| clear.draw(frame));
     let record = crate::library::SavedPaper {
         save_id: uuid::Uuid::nil(),
         paper: paper(),

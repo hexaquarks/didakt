@@ -967,7 +967,7 @@ fn clear_highlights_requires_confirmation_and_defaults_to_cancel() {
         press(&mut workspace, KeyCode::Up);
         press(&mut workspace, KeyCode::Enter);
         let dialog = render(&workspace);
-        assert!(dialog.contains("Clear 1 highlight from this paper?"));
+        assert!(dialog.contains("Clear 1 annotation from this paper?"));
         assert!(!dialog.contains(&id.to_string()));
 
         press(&mut workspace, cancel);
@@ -1056,7 +1056,7 @@ fn click_remove_highlight_in_the_context_menu() {
             workspace.graphics.borrow().passage_action_at(point)
                 == Some(crate::page_graphics::PassageAction::RemoveHighlight)
         })
-        .expect("Remove highlight in context menu");
+        .expect("Remove annotation in context menu");
     mouse(
         &mut workspace,
         remove,
@@ -1169,6 +1169,44 @@ fn highlight_color_choice_applies_to_selection_and_footer_reuses_it() {
     wait_for_pdf(&mut workspace);
     assert!(!workspace.pdf_selection_active());
     assert_eq!(workspace.graphics.borrow().ink, Ink::Green);
+}
+
+#[test]
+fn underline_shortcut_and_menu_mark_the_selection() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+
+    for modifiers in [KeyModifiers::SHIFT, KeyModifiers::NONE] {
+        let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+        wait_for_pdf(&mut workspace);
+        let _ = workspace.handle_key(select);
+        wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('U'), modifiers));
+        wait_for_pdf(&mut workspace);
+
+        assert!(!workspace.pdf_selection_active());
+        let marks: Vec<_> = workspace.graphics.borrow().saved_highlights().collect();
+        assert_eq!(marks.len(), 1);
+        assert!(marks[0].underline);
+    }
+
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    open_highlight_picker(&mut workspace);
+    while workspace.graphics.borrow().focused_passage_action()
+        != Some(crate::page_graphics::PassageAction::Underline)
+    {
+        press(&mut workspace, KeyCode::Down);
+    }
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_pdf(&mut workspace);
+    let underlined = workspace
+        .graphics
+        .borrow()
+        .saved_highlights()
+        .all(|mark| mark.underline);
+    assert!(underlined);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 1);
 }
 
 fn open_highlight_picker(workspace: &mut Workspace) -> Position {

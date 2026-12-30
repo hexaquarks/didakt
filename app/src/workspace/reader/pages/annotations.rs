@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use crate::{
-    page_graphics::{HighlightId, Ink, PageGraphics, SavedHighlight},
+    page_graphics::{HighlightId, PageGraphics, SavedHighlight},
     pdf::PdfDocument,
     pdf::search::selection::{self, Extraction},
     pdf::search::{Region, selection::Page},
@@ -169,9 +169,9 @@ impl Annotations {
         if self.marks.is_empty() || area.is_empty() {
             self.hide();
             let message = if graphics.highlights_unreadable() {
-                "Cannot load highlights"
+                "Cannot load annotations"
             } else {
-                "No highlights"
+                "No annotations"
             };
             frame.render_widget(Line::styled(message, theme::muted()).centered(), area);
             return;
@@ -230,7 +230,7 @@ impl Annotations {
                         .buffer_mut()
                         .set_style(row, theme::selected_control(theme::TEXT));
                 }
-                frame.render_widget(annotation_line(mark.color, text), row);
+                frame.render_widget(annotation_line(mark, text), row);
                 if offset == 0 {
                     let page = Line::styled(mark.page.to_string(), theme::ACCENT);
                     frame.render_widget(page.right_aligned(), row);
@@ -272,20 +272,21 @@ fn excerpt(page: &Page, lines: &[Region]) -> String {
     search_paste(&text)
 }
 
-fn annotation_line(ink: Ink, text: &str) -> Line<'_> {
-    let [r, g, b] = ink.rgb();
-    Line::from(vec![
-        " ".into(),
-        " ".bg(Color::Rgb(r, g, b)),
-        " ".into(),
-        text.fg(theme::TEXT),
-    ])
+fn annotation_line<'a>(mark: &SavedHighlight, text: &'a str) -> Line<'a> {
+    let [r, g, b] = mark.color.rgb();
+    let color = Color::Rgb(r, g, b);
+    let swatch = if mark.underline {
+        "▁".fg(color)
+    } else {
+        " ".bg(color)
+    };
+    Line::from(vec![" ".into(), swatch, " ".into(), text.fg(theme::TEXT)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{paper::PaperId, pdf::search::selection::Span};
+    use crate::{page_graphics::Ink, paper::PaperId, pdf::search::selection::Span};
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
@@ -337,11 +338,27 @@ mod tests {
 
     #[test]
     fn annotation_lines_keep_their_ink_and_unicode_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01235", std::num::NonZeroU32::MIN);
+        let mut graphics = PageGraphics::default();
+        graphics.open_highlights(Some(directory.path()), &id);
+        graphics.save_mark_for_test(1, 0.2);
+        let mut mark = graphics.saved_highlights().next().unwrap();
+
         for ink in Ink::ALL {
-            let line = annotation_line(ink, "文献");
+            mark.color = ink;
             let [r, g, b] = ink.rgb();
-            assert_eq!(line.spans[1].style.bg, Some(Color::Rgb(r, g, b)));
+            let color = Some(Color::Rgb(r, g, b));
+
+            mark.underline = false;
+            let line = annotation_line(&mark, "文献");
+            assert_eq!(line.spans[1].style.bg, color);
             assert_eq!(line.to_string(), "   文献");
+
+            mark.underline = true;
+            let line = annotation_line(&mark, "文献");
+            assert_eq!(line.spans[1].style.fg, color);
+            assert_eq!(line.to_string(), " ▁ 文献");
         }
     }
 

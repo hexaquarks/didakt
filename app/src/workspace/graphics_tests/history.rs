@@ -1231,7 +1231,7 @@ fn annotation_rows_reject_deleted_passages_before_repaint() {
     press(&mut workspace, KeyCode::Enter);
     drawer_click(&mut workspace, Position::new(5, tab.y + 2));
     assert_eq!(present(&mut workspace), 1);
-    assert!(render(&workspace).contains("No highlights"));
+    assert!(render(&workspace).contains("No annotations"));
     assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }
@@ -1379,7 +1379,7 @@ fn annotations_are_scoped_to_the_active_paper() {
     present(&mut workspace);
     let shortcut = KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT);
     let _ = workspace.handle_key(shortcut);
-    assert!(wait_for_pdf(&mut workspace).contains("No highlights"));
+    assert!(wait_for_pdf(&mut workspace).contains("No annotations"));
     assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
 
     workspace.park_reader();
@@ -1419,14 +1419,14 @@ fn annotations_confirm_the_selected_highlight_in_graphics_and_text_views() {
             MouseEventKind::Down(MouseButton::Right),
             KeyModifiers::NONE,
         );
-        assert!(render(&workspace).contains("Remove highlight?"));
+        assert!(render(&workspace).contains("Remove annotation?"));
         press(&mut workspace, KeyCode::Enter);
         assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
 
         render(&workspace);
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Char('T'));
-        assert!(render(&workspace).contains("Remove highlight?"));
+        assert!(render(&workspace).contains("Remove annotation?"));
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
 

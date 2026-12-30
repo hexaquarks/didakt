@@ -1558,6 +1558,7 @@ impl Workspace {
                 let graphics = self.graphics.get_mut();
                 graphics.change_highlight(Some(graphics.ink));
             }
+            PassageAction::Underline => self.graphics.get_mut().underline_selection(),
             PassageAction::Copy => self.graphics.get_mut().copy_selection(),
             PassageAction::AddToNotes(passage) => self.add_passage_to_notes(&passage),
             PassageAction::QuoteWithSource {
@@ -1731,6 +1732,9 @@ impl Workspace {
             KeyCode::Char('h') if selected || graphics.has_unsaved_highlights() => {
                 graphics.change_highlight(Some(graphics.ink));
             }
+            KeyCode::Char('U') if selected || graphics.has_unsaved_highlights() => {
+                graphics.underline_selection();
+            }
             KeyCode::Char('u') if selected => graphics.change_highlight(None),
             _ => return false,
         }
@@ -1819,6 +1823,7 @@ impl Workspace {
     fn handle_highlight_shortcut(&mut self, key: KeyEvent) -> bool {
         let highlight_key = match (key.code, key.modifiers) {
             (code, KeyModifiers::NONE) => Some(code),
+            (KeyCode::Char('U'), KeyModifiers::SHIFT) => Some(key.code),
             (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
             _ => None,
         };

@@ -390,7 +390,7 @@ impl Drawer {
                 width: self.filter.width - close.width,
                 ..self.filter
             };
-            frame.render_widget(Line::styled(" Highlights", theme::muted()), label);
+            frame.render_widget(Line::styled(" Marked passages", theme::muted()), label);
         } else {
             self.draw_filter(frame, self.filter, focused);
         }

@@ -235,12 +235,13 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("PDF reader", "Enter / Ctrl+C", "Copy selected text"),
     ("PDF reader", "t", "Add selected text to notes"),
     ("PDF reader", "h", "Highlight selected text"),
-    ("PDF reader", "c", "Choose highlight color"),
-    ("PDF reader", "u", "Remove highlight at selection"),
+    ("PDF reader", "U", "Underline selected text"),
+    ("PDF reader", "c", "Choose annotation color"),
+    ("PDF reader", "u", "Remove annotation at selection"),
     (
         "PDF reader",
         "1–4",
-        "Choose a color in the highlight palette",
+        "Choose a color in the annotation palette",
     ),
     ("PDF reader", "w", "Fit PDF width"),
     ("PDF reader", "0", "Fit whole PDF page"),
@@ -282,7 +283,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "PDF Sections and Annotations",
         "↑/↓, Enter",
-        "Select and jump to a heading or highlight",
+        "Select and jump to a heading or annotation",
     ),
     (
         "PDF Sections and Annotations",
@@ -292,7 +293,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "PDF Annotations",
         "T, →, Enter",
-        "Remove the selected highlight",
+        "Remove the selected annotation",
     ),
     ("PDF viewer", "Esc", "Dismiss viewer notice"),
     ("Paper details", "Tab / Enter", "Focus / activate a link"),

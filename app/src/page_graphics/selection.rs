@@ -21,9 +21,9 @@ use crate::{
     pdf::{Destination, PdfDocument},
 };
 
-const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes\nQuote with source";
+const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nUnderline\nCopy\nAdd to notes\nQuote with source";
 pub(super) const PASSAGE_ACTIONS: &str =
-    "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source";
+    "Ask AI chat\nHighlight\nUnderline\nCopy\nAdd to notes\nQuote with source";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PassageAction {
@@ -32,6 +32,7 @@ pub(crate) enum PassageAction {
         passage: String,
     },
     Highlight,
+    Underline,
     RemoveHighlight,
     Copy,
     AddToNotes(String),
@@ -637,20 +638,28 @@ impl PageGraphics {
     ) -> bool {
         // Freeze the menu at opening time. In a short pane preserve the original
         // actions before giving up the ability to remove an overlapping highlight.
+        const SHORT: &str = "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source";
+        const SHORT_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes\nQuote with source";
         const COMPACT: &str = "Ask AI chat\nHighlight\nCopy\nAdd to notes";
         const COMPACT_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes";
         let choices: &[&str] = match (selected, removal.is_some(), chat_available) {
-            (false, _, _) => &["Remove highlight"],
-            (true, false, true) => &[PASSAGE_ACTIONS, COMPACT],
-            (true, false, false) => &[ACTIONS_WITHOUT_CHAT, COMPACT_WITHOUT_CHAT],
+            (false, _, _) => &["Remove annotation"],
+            (true, false, true) => &[PASSAGE_ACTIONS, SHORT, COMPACT],
+            (true, false, false) => &[
+                ACTIONS_WITHOUT_CHAT,
+                SHORT_WITHOUT_CHAT,
+                COMPACT_WITHOUT_CHAT,
+            ],
             (true, true, true) => &[
-                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source\nRemove highlight",
-                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nRemove highlight",
+                "Ask AI chat\nHighlight\nUnderline\nCopy\nAdd to notes\nQuote with source\nRemove annotation",
+                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nQuote with source\nRemove annotation",
+                "Ask AI chat\nHighlight\nCopy\nAdd to notes\nRemove annotation",
                 COMPACT,
             ],
             (true, true, false) => &[
-                "Highlight\nCopy\nAdd to notes\nQuote with source\nRemove highlight",
-                "Highlight\nCopy\nAdd to notes\nRemove highlight",
+                "Highlight\nUnderline\nCopy\nAdd to notes\nQuote with source\nRemove annotation",
+                "Highlight\nCopy\nAdd to notes\nQuote with source\nRemove annotation",
+                "Highlight\nCopy\nAdd to notes\nRemove annotation",
                 COMPACT_WITHOUT_CHAT,
             ],
         };
@@ -733,7 +742,7 @@ impl PageGraphics {
     fn passage_action(&self, row: usize) -> Option<PassageAction> {
         let actions = self.selection.picker_label;
         let action = actions.lines().nth(row)?;
-        if action == "Remove highlight" {
+        if action == "Remove annotation" {
             return Some(PassageAction::RemoveHighlight);
         }
 
@@ -741,6 +750,7 @@ impl PageGraphics {
         let passage = self.selected_passage()?;
         match action {
             "Highlight" => return Some(PassageAction::Highlight),
+            "Underline" => return Some(PassageAction::Underline),
             "Copy" => return Some(PassageAction::Copy),
             "Add to notes" => return Some(PassageAction::AddToNotes(passage)),
             "Quote with source" => {
@@ -1089,11 +1099,19 @@ impl PageGraphics {
     }
 
     pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
+        self.request_mark(color, false);
+    }
+
+    pub(crate) fn underline_selection(&mut self) {
+        self.request_mark(Some(self.ink), true);
+    }
+
+    fn request_mark(&mut self, color: Option<super::Ink>, underline: bool) {
         if self.selection.pending_note {
             return;
         }
 
-        let request = self.annotations.request(color);
+        let request = self.annotations.request(color, underline);
         self.selection
             .actions
             .push_back(SelectionAction::Highlight(request));
@@ -1169,7 +1187,7 @@ impl PageGraphics {
         self.selection.message = Some(if kind == std::io::ErrorKind::WouldBlock {
             "Library busy"
         } else {
-            "Highlight failed"
+            "Annotation failed"
         });
     }
 
@@ -1177,7 +1195,7 @@ impl PageGraphics {
         let edit = self.selection.has_selected_text().then(|| {
             let passage = self.selection.passage();
             match self.selection.failed_edit.take() {
-                Some(edit) if edit.matches(&passage, request.color) => edit,
+                Some(edit) if edit.matches(&passage, request.pen) => edit,
                 _ => request.prepare(passage),
             }
         });
@@ -1198,7 +1216,7 @@ impl PageGraphics {
         let result = self.annotations.apply(&edit);
         if result.is_err() {
             self.selection.failed_edit = Some(edit);
-        } else if matches!(result, Ok(false)) && request.color.is_some() {
+        } else if matches!(result, Ok(false)) && request.pen.is_some() {
             self.report_highlight_error(std::io::ErrorKind::AlreadyExists);
             return;
         }
@@ -1213,7 +1231,7 @@ impl PageGraphics {
     fn finish_highlight_edit(&mut self, result: std::io::Result<bool>) {
         match result {
             Ok(true) => self.selection.message = None,
-            Ok(false) => self.selection.message = Some("No highlight"),
+            Ok(false) => self.selection.message = Some("No annotation"),
             Err(error) => self.report_highlight_error(error.kind()),
         }
     }
@@ -1856,7 +1874,7 @@ mod tests {
             graphics.selection = selection;
             graphics.change_highlight(None);
         } else {
-            let request = graphics.annotations.request(None);
+            let request = graphics.annotations.request(None, false);
             graphics.pending_drags.push_back((selection, request));
             assert!(graphics.poll_pending_drags());
             assert!(graphics.has_unsaved_highlights());
@@ -1920,7 +1938,7 @@ mod tests {
 
                 let library = Library::new(directory.path().to_owned());
                 let lock = held.then(|| library.try_lock_writes().unwrap());
-                let request = graphics.annotations.request(Some(Ink::Purple));
+                let request = graphics.annotations.request(Some(Ink::Purple), false);
                 graphics
                     .pending_drags
                     .push_back((selected_line(1), request));
@@ -1985,7 +2003,7 @@ mod tests {
                 graphics.selection = selection;
                 graphics.change_highlight(Some(Ink::Green));
             } else {
-                let request = graphics.annotations.request(Some(Ink::Green));
+                let request = graphics.annotations.request(Some(Ink::Green), false);
                 graphics.pending_drags.push_back((selection, request));
                 assert!(graphics.poll_pending_drags());
             }
@@ -2010,7 +2028,7 @@ mod tests {
             assert!(!graphics.has_unsaved_highlights());
             assert_eq!(
                 graphics.selection_status(),
-                Some(("Highlight failed", selected))
+                Some(("Annotation failed", selected))
             );
         }
     }
@@ -2157,7 +2175,7 @@ mod tests {
         graphics.dismiss_picker();
 
         let ink = Some(graphics.ink);
-        let request = graphics.annotations.request(ink);
+        let request = graphics.annotations.request(ink, false);
         graphics
             .pending_drags
             .push_back((Selection::default(), request));
@@ -2340,7 +2358,7 @@ mod tests {
     #[test]
     fn multiline_highlight_picker_opens_at_the_clicked_cell() {
         // Leave room for the full menu at either click before testing edge clamping.
-        let mut graphics = reader_with_size(1, ReadingPosition::default(), 25, 8);
+        let mut graphics = reader_with_size(1, ReadingPosition::default(), 25, 9);
         let text = Page::parse(
             r#"<page width="100" height="100">
                 <block>
@@ -2473,8 +2491,9 @@ mod tests {
         assert_passage_actions(&graphics, highlight);
 
         if rows >= 5 {
+            let quote = graphics.selection.picker_label.lines().count() as u16 - 1;
             assert_eq!(
-                graphics.passage_action_at(Position::new(hit.x, hit.y + 4)),
+                graphics.passage_action_at(Position::new(hit.x, hit.y + quote)),
                 Some(PassageAction::QuoteWithSource {
                     first: 1,
                     last: 2,
@@ -2501,8 +2520,16 @@ mod tests {
     }
 
     fn assert_passage_actions(graphics: &PageGraphics, first: Position) {
-        let copy = Position::new(first.x, first.y + 1);
-        let append = Position::new(first.x, first.y + 2);
+        // Short readers leave out Underline to keep the other actions.
+        let mut copy = Position::new(first.x, first.y + 1);
+        if graphics.selection.picker_label.contains("Underline") {
+            assert_eq!(
+                graphics.passage_action_at(copy),
+                Some(PassageAction::Underline)
+            );
+            copy.y += 1;
+        }
+        let append = Position::new(first.x, copy.y + 1);
 
         assert_eq!(
             graphics.passage_action_at(first),

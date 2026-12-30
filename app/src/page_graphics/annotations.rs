@@ -38,23 +38,43 @@ impl Ink {
             Self::Purple => [207, 160, 255],
         }
     }
+
+    // Highlight colors are too pale for a thin line on white paper, and would
+    // disappear on a highlight of the same color.
+    pub(super) fn underline_rgb(self) -> [u8; 3] {
+        match self {
+            Self::Yellow => [204, 142, 0],
+            Self::Green => [24, 138, 62],
+            Self::Pink => [214, 40, 110],
+            Self::Purple => [126, 62, 204],
+        }
+    }
 }
 
 // One passage can span several physical pages. Coordinates are fractions of
 // the uncropped page, independent of the terminal and current zoom.
 pub(super) type Passage = BTreeMap<usize, Vec<Region>>;
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct Pen {
+    pub(super) color: Ink,
+    // Files saved before underlines existed contain only highlights.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) underline: bool,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 pub(super) struct Highlight {
-    color: Ink,
+    #[serde(flatten)]
+    pen: Pen,
     pages: Passage,
 }
 
 pub(super) enum HighlightEdit {
     Paint {
         pages: Passage,
-        previous: Option<Ink>,
-        color: Ink,
+        previous: Option<Pen>,
+        pen: Pen,
     },
     Remove {
         selected: Passage,
@@ -66,16 +86,16 @@ pub(super) enum HighlightEdit {
 // the reader saw when requesting this edit until its exact passage is available.
 pub(super) struct HighlightRequest {
     visible: Arc<[Highlight]>,
-    pub(super) color: Option<Ink>,
+    pub(super) pen: Option<Pen>,
 }
 
 impl HighlightRequest {
     pub(super) fn prepare(&self, pages: Passage) -> HighlightEdit {
-        match self.color {
-            Some(color) => HighlightEdit::Paint {
-                previous: color_at(&self.visible, &pages),
+        match self.pen {
+            Some(pen) => HighlightEdit::Paint {
+                previous: pen_at(&self.visible, &pages),
                 pages,
-                color,
+                pen,
             },
             None => {
                 let target = Annotations::removal_target(&self.visible, &pages);
@@ -89,10 +109,10 @@ impl HighlightRequest {
 }
 
 impl HighlightEdit {
-    pub(super) fn matches(&self, passage: &Passage, ink: Option<Ink>) -> bool {
+    pub(super) fn matches(&self, passage: &Passage, requested: Option<Pen>) -> bool {
         match self {
-            Self::Paint { pages, color, .. } => pages == passage && Some(*color) == ink,
-            Self::Remove { selected, .. } => selected == passage && ink.is_none(),
+            Self::Paint { pages, pen, .. } => pages == passage && Some(*pen) == requested,
+            Self::Remove { selected, .. } => selected == passage && requested.is_none(),
         }
     }
 }
@@ -112,7 +132,11 @@ impl super::PageGraphics {
     pub(crate) fn matches_highlights(&self, snapshot: &[super::SavedHighlight]) -> bool {
         self.highlight_count() == snapshot.len()
             && snapshot.iter().enumerate().all(|(index, mark)| {
-                self.annotations.destination(index) == Some((mark.id.0.as_ref(), mark.color))
+                let pen = Pen {
+                    color: mark.color,
+                    underline: mark.underline,
+                };
+                self.annotations.destination(index) == Some((mark.id.0.as_ref(), pen))
             })
     }
 }
@@ -154,9 +178,9 @@ impl Annotations {
         }
     }
 
-    pub(super) fn destination(&self, index: usize) -> Option<(&Passage, Ink)> {
+    pub(super) fn destination(&self, index: usize) -> Option<(&Passage, Pen)> {
         let mark = &self.marks[*self.order.get(index)?];
-        Some((&mark.pages, mark.color))
+        Some((&mark.pages, mark.pen))
     }
 
     pub(super) fn contains(&self, passage: &Passage) -> bool {
@@ -187,10 +211,20 @@ impl Annotations {
     }
 
     pub(super) fn lines(&self, page: usize) -> Vec<(Region, Ink)> {
+        self.marked_lines(page, false)
+    }
+
+    pub(super) fn underlines(&self, page: usize) -> Vec<(Region, Ink)> {
+        self.marked_lines(page, true)
+    }
+
+    fn marked_lines(&self, page: usize, underline: bool) -> Vec<(Region, Ink)> {
         let mut lines = Vec::new();
         for mark in self.marks.iter() {
-            if let Some(regions) = mark.pages.get(&page) {
-                lines.extend(regions.iter().map(|line| (*line, mark.color)));
+            if mark.pen.underline == underline
+                && let Some(regions) = mark.pages.get(&page)
+            {
+                lines.extend(regions.iter().map(|line| (*line, mark.pen.color)));
             }
         }
         lines
@@ -230,14 +264,14 @@ impl Annotations {
     }
 
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
-        let edit = self.request(color).prepare(pages);
+        let edit = self.request(color, false).prepare(pages);
         self.apply(&edit)
     }
 
-    pub(super) fn request(&self, color: Option<Ink>) -> HighlightRequest {
+    pub(super) fn request(&self, color: Option<Ink>, underline: bool) -> HighlightRequest {
         HighlightRequest {
             visible: Arc::clone(&self.marks),
-            color,
+            pen: color.map(|color| Pen { color, underline }),
         }
     }
 
@@ -246,12 +280,12 @@ impl Annotations {
             HighlightEdit::Paint {
                 pages,
                 previous,
-                color,
+                pen,
             } => {
                 validate(pages)?;
                 self.edit(|marks, _| {
-                    let current = color_at(marks, pages);
-                    if current == Some(*color) {
+                    let current = pen_at(marks, pages);
+                    if current == Some(*pen) {
                         return true;
                     }
                     if current != *previous {
@@ -261,7 +295,7 @@ impl Annotations {
                     marks.retain(|mark| mark.pages != *pages);
                     marks.push(Highlight {
                         pages: pages.clone(),
-                        color: *color,
+                        pen: *pen,
                     });
                     true
                 })
@@ -317,11 +351,11 @@ impl Annotations {
     }
 }
 
-fn color_at(marks: &[Highlight], pages: &Passage) -> Option<Ink> {
+fn pen_at(marks: &[Highlight], pages: &Passage) -> Option<Pen> {
     marks
         .iter()
         .find(|mark| mark.pages == *pages)
-        .map(|mark| mark.color)
+        .map(|mark| mark.pen)
 }
 
 fn filename(id: &PaperId) -> io::Result<String> {
@@ -434,6 +468,48 @@ mod tests {
     }
 
     #[test]
+    fn underlines_share_the_highlight_file_and_load_older_marks() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let mut session = Annotations::open(directory.path(), &id);
+        session.update(passage(1), Some(Ink::Yellow)).unwrap();
+
+        // Highlights keep the format written before underlines were added.
+        let path = directory
+            .path()
+            .join("highlights")
+            .join(filename(&id).unwrap());
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved[0]["color"], "Yellow");
+        assert!(saved[0].get("underline").is_none());
+
+        let mut term = passage(1);
+        term.get_mut(&1).unwrap()[0].right = 0.2;
+        let underline = |session: &mut Annotations, pages: Passage| {
+            let edit = session.request(Some(Ink::Pink), true).prepare(pages);
+            assert!(session.apply(&edit).unwrap());
+        };
+        underline(&mut session, term.clone());
+
+        // A term inside a highlighted passage keeps both marks.
+        let mut reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.lines(1), [(passage(1)[&1][0], Ink::Yellow)]);
+        assert_eq!(reopened.underlines(1), [(term[&1][0], Ink::Pink)]);
+
+        assert!(reopened.update(term, None).unwrap());
+        assert!(reopened.underlines(1).is_empty());
+        assert_eq!(reopened.count(), 1);
+
+        // Marking the exact passage again changes its style, like a recolor.
+        underline(&mut reopened, passage(1));
+        assert!(reopened.lines(1).is_empty());
+        assert_eq!(reopened.underlines(1).len(), 1);
+        reopened.update(passage(1), Some(Ink::Pink)).unwrap();
+        assert!(reopened.underlines(1).is_empty());
+        assert_eq!(reopened.lines(1).len(), 1);
+    }
+
+    #[test]
     fn retrying_a_failed_recolor_preserves_a_concurrent_color_or_removal() {
         for competing_color in [Some(Ink::Pink), None] {
             let profile = tempfile::tempdir().unwrap();
@@ -441,7 +517,7 @@ mod tests {
             let mut reader = Annotations::open(profile.path(), &id);
             reader.update(passage(1), Some(Ink::Yellow)).unwrap();
 
-            let edit = reader.request(Some(Ink::Green)).prepare(passage(1));
+            let edit = reader.request(Some(Ink::Green), false).prepare(passage(1));
             let library = Library::new(profile.path().to_owned());
             let lock = library.lock_writes().unwrap();
             assert_eq!(

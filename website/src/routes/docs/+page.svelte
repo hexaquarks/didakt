@@ -243,8 +243,9 @@
         )}
         <h3>Mark a passage</h3>
         <p>
-            Select text and press <kbd>h</kbd> to highlight it. Press <kbd>c</kbd> to choose a color or
-            <kbd>u</kbd> to remove the highlight. Press <kbd>Shift</kbd> + <kbd>A</kbd>
+            Select text and press <kbd>h</kbd> to highlight it or <kbd>U</kbd> to underline it. Press
+            <kbd>c</kbd>
+            to choose a color or <kbd>u</kbd> to remove the mark. Press <kbd>Shift</kbd> + <kbd>A</kbd>
             to open <strong>Annotations</strong> and return to a passage.
         </p>
     </section>
