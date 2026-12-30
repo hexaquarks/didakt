@@ -45,6 +45,7 @@ const MENU_ROW_WIDTH: u16 =
     (GENERAL_LABEL.len() + PROVIDER_LABEL.len() + KEYBINDINGS_LABEL.len() + 2) as u16;
 const CANCEL_LABEL: &str = "Cancel";
 const APPLY_LABEL: &str = "Apply";
+const RECORDING_LABEL: &str = "Press keys…";
 const KEYBINDINGS_LABEL: &str = "Keybindings";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -819,17 +820,18 @@ impl SettingsDialog {
             Section::Keybindings => {
                 let [prefix, reset, area] = binding_areas(&layout);
                 let value = if self.recording {
-                    "Press keys…"
+                    RECORDING_LABEL
                 } else {
                     self.draft.prefix_key.label()
                 };
-                draw_control(
+                let width = RECORDING_LABEL.chars().count();
+                self.draw_control(
                     frame,
                     prefix,
-                    &format!("Prefix key  {value}"),
-                    self.focus == Control::Prefix,
+                    &format!("Prefix key  {value:<width$}"),
+                    Control::Prefix,
                 );
-                draw_control(frame, reset, "Reset", self.focus == Control::Reset);
+                self.draw_control(frame, reset, "Reset", Control::Reset);
                 self.bindings
                     .draw_settings(frame, area, self.focus == Control::Bindings);
             }
@@ -843,18 +845,9 @@ impl SettingsDialog {
             );
         }
 
-        draw_control(
-            frame,
-            layout.cancel,
-            CANCEL_LABEL,
-            self.focus == Control::Cancel,
-        );
-        draw_control(
-            frame,
-            layout.apply,
-            APPLY_LABEL,
-            self.focus == Control::Apply,
-        );
+        self.draw_control(frame, layout.cancel, CANCEL_LABEL, Control::Cancel);
+        self.draw_control(frame, layout.apply, APPLY_LABEL, Control::Apply);
+
         let action = match self.focus {
             Control::Apply | Control::Cancel => "Select",
             Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
@@ -891,6 +884,28 @@ impl SettingsDialog {
         if let Some(picker) = &self.picker {
             picker.draw(frame, self.theme_menu_area(&layout), self.draft.theme);
         }
+    }
+
+    fn draw_control(&self, frame: &mut Frame, area: Rect, label: &str, control: Control) {
+        // Primary and focused fills both use reverse video in monochrome.
+        let button_focused = matches!(
+            self.focus,
+            Control::Prefix | Control::Reset | Control::Cancel | Control::Apply
+        );
+        let style = if self.focus == control {
+            theme::selected_control(theme::TEXT)
+        } else if control == Control::Apply && !button_focused {
+            theme::primary_action()
+        } else {
+            theme::title(false).bg(theme::KEYCAP)
+        };
+
+        frame.render_widget(
+            Paragraph::new(label)
+                .alignment(Alignment::Center)
+                .style(style),
+            area,
+        );
     }
 
     fn draw_menu(&self, frame: &mut Frame, layout: &SettingsLayout) {
@@ -931,7 +946,7 @@ impl SettingsDialog {
     // Without colors a terminal can reset reverse video before drawing the label.
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
         match self.focus {
-            // General rows and action buttons render their own pointers.
+            // General rows draw their own pointers. Buttons use a highlight only.
             Control::Row(_)
             | Control::Prefix
             | Control::Reset
@@ -976,7 +991,7 @@ fn binding_areas(layout: &SettingsLayout) -> [Rect; 3] {
     let [row, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)])
         .spacing(u16::from(area.height >= SECTION_HEIGHT))
         .areas(area);
-    let prefix_width = "  Prefix key  Press keys…  ".chars().count() as u16;
+    let prefix_width = ("  Prefix key    ".len() + RECORDING_LABEL.chars().count()) as u16;
     let reset_width = "  Reset  ".len() as u16;
     let [prefix, reset, _] = Layout::horizontal([
         Constraint::Length(prefix_width),
@@ -1004,28 +1019,6 @@ fn draw_heading(frame: &mut Frame, area: Rect, label: &str) {
         ),
     ]);
     frame.render_widget(heading, area);
-}
-
-fn draw_control(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
-    let style = if label == APPLY_LABEL {
-        theme::primary_action()
-    } else if focused {
-        theme::focus_rail(true).bg(theme::SELECTION)
-    } else {
-        theme::title(false).bg(theme::KEYCAP)
-    };
-    let label = if focused {
-        format!("{} {label}", theme::LIST_POINTER)
-    } else {
-        label.to_owned()
-    };
-
-    frame.render_widget(
-        Paragraph::new(label)
-            .alignment(Alignment::Center)
-            .style(style),
-        area,
-    );
 }
 
 impl Workspace {

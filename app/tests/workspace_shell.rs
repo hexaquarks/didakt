@@ -1391,6 +1391,74 @@ fn settings_group_titles_do_not_take_focus_and_arrows_step_both_ways() {
     assert!(text(&draw(&workspace, 80, 24)).contains("‹ Intermediate ›"));
 }
 
+fn assert_settings_focus(frame: &Buffer, label: &str) {
+    let screen = text(frame);
+    if matches!(label, "Prefix key" | "Reset" | "Apply" | "Cancel") {
+        assert!(!screen.contains('❯'), "{screen}");
+        let cell = &frame[label_location(frame, label)];
+        assert_ne!(cell.bg, theme::KEYCAP, "{screen}");
+        assert_ne!(cell.bg, theme::PRIMARY_ACTION, "{screen}");
+        assert!(cell.modifier.contains(Modifier::BOLD), "{screen}");
+        assert!(!cell.modifier.contains(Modifier::UNDERLINED), "{screen}");
+        return;
+    }
+
+    assert_eq!(screen.matches('❯').count(), 1, "{screen}");
+    let (_, focused) = screen.split_once('❯').unwrap();
+    assert!(focused.trim_start().starts_with(label), "{screen}");
+}
+
+#[test]
+fn settings_button_focus_stays_visible_without_color_or_carets() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Down);
+
+        let initial = draw(&workspace, width, height);
+        let buttons = ["Prefix key", "Reset", "Cancel", "Apply"];
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+
+        for (key, focused) in [
+            (KeyCode::Tab, "Prefix key"),
+            (KeyCode::Enter, "Prefix key"),
+            (KeyCode::Esc, "Prefix key"),
+            (KeyCode::Right, "Reset"),
+            (KeyCode::Tab, "/"),
+            (KeyCode::Tab, "Cancel"),
+            (KeyCode::Right, "Apply"),
+        ] {
+            press(&mut workspace, key);
+            terminal
+                .draw(|frame| workspace.draw_monochrome(frame))
+                .unwrap();
+            let frame = terminal.backend().buffer();
+            if focused == "/" {
+                assert_settings_focus(frame, focused);
+                continue;
+            }
+
+            assert!(!text(frame).contains('❯'));
+            for label in buttons {
+                let location = label_location(&initial, label);
+                let (x, y) = location;
+                for (offset, ch) in label.chars().enumerate() {
+                    assert_eq!(frame[(x + offset as u16, y)].symbol(), ch.to_string());
+                }
+
+                let style = frame[location].modifier;
+                assert_eq!(
+                    style.contains(Modifier::REVERSED),
+                    label == focused,
+                    "{label}"
+                );
+                assert!(!style.contains(Modifier::UNDERLINED));
+            }
+        }
+    }
+}
+
 #[test]
 fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
     for (width, height) in [(144, 43), (58, 18)] {
@@ -1398,11 +1466,9 @@ fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
         prefix(&mut workspace, 's');
 
         let check = |workspace: &Workspace, label: &str| {
-            let screen = text(&draw(workspace, width, height));
-            assert_eq!(screen.matches('❯').count(), 1, "{screen}");
-            let (_, focused) = screen.split_once('❯').unwrap();
-            assert!(focused.trim_start().starts_with(label), "{screen}");
-            assert!(!screen.contains("Keybindings…"));
+            let frame = draw(workspace, width, height);
+            assert_settings_focus(&frame, label);
+            assert!(!text(&frame).contains("Keybindings…"));
         };
 
         for key in [KeyCode::Up, KeyCode::Char('k')] {
@@ -1479,9 +1545,7 @@ fn settings_directional_keys_stay_in_their_region_and_stop_at_the_edges() {
             (KeyCode::Left, "General"),
         ] {
             press(&mut workspace, key);
-            let screen = text(&draw(&workspace, width, height));
-            let (_, focused) = screen.split_once('❯').expect("visible focus");
-            assert!(focused.trim_start().starts_with(label), "{key:?}\n{screen}");
+            assert_settings_focus(&draw(&workspace, width, height), label);
         }
 
         press(&mut workspace, KeyCode::Tab);
@@ -1499,9 +1563,9 @@ fn settings_directional_keys_stay_in_their_region_and_stop_at_the_edges() {
             (KeyCode::Up, "Cancel"),
         ] {
             press(&mut workspace, key);
-            let screen = text(&draw(&workspace, width, height));
-            assert!(screen.contains(&format!("❯ {button}")), "{key:?}\n{screen}");
-            assert!(screen.contains("● Vim"));
+            let frame = draw(&workspace, width, height);
+            assert_settings_focus(&frame, button);
+            assert!(text(&frame).contains("● Vim"));
             assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
         }
     }
@@ -1668,9 +1732,9 @@ fn settings_match_dialog_actions_and_space_the_focused_row() {
         assert!(!text(&menu).contains("[Cancel]"));
 
         press(&mut workspace, KeyCode::BackTab);
-        assert!(text(&draw(&workspace, width, height)).contains("❯ Apply"));
+        assert_settings_focus(&draw(&workspace, width, height), "Apply");
         press(&mut workspace, KeyCode::Left);
-        assert!(text(&draw(&workspace, width, height)).contains("❯ Cancel"));
+        assert_settings_focus(&draw(&workspace, width, height), "Cancel");
 
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Enter);
