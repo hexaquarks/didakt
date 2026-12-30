@@ -33,11 +33,16 @@
             </header>
             <div>
                 <h3>{release.title}</h3>
-                <ul>
-                    {#each release.highlights as highlight}
-                        <li>{highlight}</li>
-                    {/each}
-                </ul>
+                {#each release.highlights as highlight}
+                    <p>
+                        {#if highlight.href}
+                            <a href={highlight.href}>{highlight.topic}</a>
+                        {:else}
+                            <strong>{highlight.topic}</strong>
+                        {/if}
+                        {highlight.text}
+                    </p>
+                {/each}
             </div>
         </section>
     {/each}
@@ -45,26 +50,57 @@
 
 <style>
     .changelog {
-        max-width: 1020px;
+        max-width: 1080px;
         padding-block: clamp(30px, 5.6vw, 82px) 48px;
     }
 
     h1 {
-        margin-bottom: 36px;
+        margin-bottom: clamp(32px, 3.6vw, 48px);
         font-size: clamp(31px, 3.95vw, 54px);
         letter-spacing: -0.04em;
     }
 
     section {
+        --version-size: clamp(24px, 2.3vw, 32px);
+        position: relative;
         display: grid;
-        grid-template-columns: 1fr 3fr;
+        grid-template-columns: minmax(175px, 1fr) 3fr;
         gap: clamp(30px, 4vw, 64px);
-        padding-block: 40px;
-        border-top: 1px solid var(--rule);
+        padding-left: 40px;
+    }
+
+    section:not(:last-child) {
+        padding-bottom: clamp(48px, 5vw, 68px);
+    }
+
+    section::before,
+    section:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        top: calc(var(--version-size) * 0.6);
+        left: 8px;
+    }
+
+    section::before {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--accent);
+        transform: translate(-50%, -50%);
+        box-shadow: 0 0 0 5px var(--paper);
+        z-index: 1;
+    }
+
+    section:not(:last-child)::after {
+        width: 2px;
+        height: 100%;
+        background: var(--rule);
+        transform: translateX(-50%);
     }
 
     h2 {
-        font-size: clamp(24px, 2.3vw, 32px);
+        font-size: var(--version-size);
+        line-height: 1.2;
     }
 
     h2 a {
@@ -88,24 +124,36 @@
         line-height: 1.4;
     }
 
-    ul {
-        padding-left: 1.3em;
+    p {
+        color: var(--secondary);
         font-size: clamp(15px, 1.15vw, 16px);
     }
 
-    li::marker {
-        color: var(--accent);
+    p + p {
+        margin-top: 14px;
     }
 
-    li + li {
-        margin-top: 10px;
+    strong {
+        color: var(--ink);
+        font-weight: 600;
+    }
+
+    p a {
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        text-decoration-thickness: 1px;
+    }
+
+    p a:hover {
+        color: var(--ink);
     }
 
     @media (max-width: 760px) {
         section {
             grid-template-columns: 1fr;
             gap: 14px;
-            padding-block: 28px;
+            padding-left: 30px;
         }
 
         header {

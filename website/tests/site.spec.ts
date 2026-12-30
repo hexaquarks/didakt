@@ -93,6 +93,18 @@ test('the changelog links each dated entry to its release and accepts direct lin
     }
 });
 
+test('changelog highlights open the matching guide and return to the release', async ({ page }) => {
+    await page.goto('/changelog/#v0.4.0');
+    const link = page.getByRole('link', { name: 'Import from Zotero', exact: true });
+    await link.click();
+    await expect(page).toHaveURL('/docs/#zotero');
+    await expect(page.getByRole('heading', { name: 'Import from Zotero' })).toBeInViewport();
+
+    await page.goBack();
+    await expect(page).toHaveURL('/changelog/#v0.4.0');
+    await expect(link).toBeInViewport();
+});
+
 test('visiting the changelog and going back preserves a playground draft', async ({ page, hasTouch }) => {
     await page.goto('/?demo=notes#playground');
     const notes = page.getByRole('textbox', { name: 'Paper notes' });
