@@ -4,38 +4,49 @@ Didakt is a Rust terminal app for discovering, reading, and organizing research
 papers. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and pull
 request conventions.
 
-## Where to work
+## Trace a change through Didakt
 
-| Path | What lives there |
+In `app/src/`, the `workspace/` modules handle terminal input and views.
+Follow the action from the screen to the code that handles the paper.
+Reuse nearby controls and tests, and keep each change focused.
+
+| Task | Files to check under `app/src/` |
 | --- | --- |
-| `app/src/` | Terminal app. Start in `workspace/` for navigation and keyboard behavior, `pdf/` and `page_graphics/` for PDF rendering, and `discovery/` for finding papers. |
-| `app/tests/` | Integration tests, terminal test drivers, and fixtures. Unit tests also live alongside Rust modules. |
-| `website/` | SvelteKit site and browser playground. See the [website development guide](website/DEVELOPMENT.md). |
-| `data/` and `tools/taxonomy/` | Subject and provider catalog data and the tools that check and generate it. |
+| Change a shortcut | Trace the key through `workspace/input.rs` and the active view. Check shared bindings in `workspace/keybindings.rs` and help in `workspace/shortcut_help.rs`. |
+| Fix a reader issue | Check `workspace/reader.rs` for navigation, `pdf/` for page rendering, and `page_graphics/` for terminal images. |
+| Edit paper notes | Follow the editor in `workspace/notes.rs` into `paper_notes.rs`. Reopen the paper to verify saved text. |
+| Change a citation format | Check `format_set` in `citation.rs` and its output in the `workspace/cite.rs` dialog. |
+| Investigate missing papers | Check the subject in `catalog.rs` and follow the query through `discovery/query.rs` and `discovery/sources.rs`. |
 
-Follow nearby code and tests, reuse shared behavior, and keep changes focused.
-Use disposable library and PDF paths and offline fixtures for tests that touch
-user data or external services. Keep credentials and personal data out of
-fixtures and pull request assets.
+The [website playground](website/DEVELOPMENT.md) simulates the terminal in
+TypeScript. When a change affects a demonstrated workflow, update its examples
+and run the relevant website checks. For example, compare citation output with
+the sample entries in `website/src/lib/playground/citations.ts`.
 
 ## Checks
 
 Run terminal app commands from the repo root. The [justfile](justfile) is the
 source for the full recipe list.
 
-- `just --list` lists available recipes. `just run` starts the app with your normal local profile.
+- `just --list` lists available recipes. `just run` uses your normal library.
+- For manual testing, use the [terminal fixture](app/tests/pdf_terminal.py).
+  Its `build_fixture_runner` and `create_profile` helpers let you run the app
+  with a disposable library and PDF cache. Use offline fixtures for external
+  services and keep personal data and credentials out of test cases and captures.
 - `cargo test --locked --test paper_notes` is an example of checking a single
-  integration test target. Select the target or test filter that covers your change.
+  integration test target. Find the targets for `app/tests/` in [Cargo.toml](Cargo.toml).
+  Unit tests also live alongside Rust modules.
 - `cargo fmt --all -- --check` checks Rust formatting. `just ci` runs formatting,
   compilation checks, Clippy, and the test suite.
 
 ## Task guides
 
-- For terminal UI changes, follow the [terminal UI guidelines](docs/ui/guidelines.md).
-  If the website playground demonstrates the changed workflow, update the affected
-  simulation, shortcuts, or examples and run the relevant website checks.
+- For terminal changes, follow the [UI guidelines](docs/ui/guidelines.md) and
+  use the [terminal review skill](.agents/skills/terminal-ui-review/SKILL.md)
+  for fixture setup and keyboard checks.
 - For PDF rendering or caching changes, see the [PDF performance skill](.agents/skills/pdf-performance/SKILL.md).
-- For subject catalog changes, see the [subject taxonomy skill](.agents/skills/check-subject-taxonomy/SKILL.md).
+- For changes to `data/catalog/` or `tools/taxonomy/`, use the
+  [subject taxonomy skill](.agents/skills/check-subject-taxonomy/SKILL.md).
 
 For a static visual change, include a clear screenshot in the pull request. For
 an interaction, motion, or timing change, include a short video showing the

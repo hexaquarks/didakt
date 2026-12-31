@@ -5,7 +5,8 @@ description: Audit Didakt's entire subject taxonomy when adding providers, chang
 
 # Check subject coherence
 
-Run `python3 -B -m unittest discover -s tests -p test_catalog.py` and `just ci` using the checkout's build rules. Confirm the catalog and discovery tests actually ran.
+From the repository root, run `python3 -B -m unittest discover -s app/tests -p test_catalog.py`
+and `just ci`. Confirm the catalog and discovery tests actually ran.
 
 1. Walk every root, descendant and folded topic in `data/catalog/`. Reconcile native keys against each provider's taxonomy snapshot in `data/` and check changed meanings against official sources. Account for missing, retired, duplicate and unreachable entries. Check names, parentage, local prefixes and suffix collisions within each group. Keep legitimate cross-listings.
 2. Trace display code, aliases, stable ID and native request separately. For example, Signal Processing displays as `cs.SP` and routes to `eess.SP`. Verify both searches, picker labels, headings, paper tags and What's New. Never derive request or saved keys from a display label.
