@@ -16,7 +16,7 @@ use tempfile::NamedTempFile;
 use super::{
     PDF_USER_AGENT, PdfCache, PreviewPdf, page_bounds_script, parse_page_dimensions, pdf_digest,
 };
-use crate::{discovery::Repository, paper::PaperId};
+use crate::{paper::PaperId, provider::Repository};
 
 const PMC_CLOUD: &str = "pmc-oa-opendata.s3.amazonaws.com";
 const MAX_DISCOVERY_PAGES: usize = 1_000;
@@ -237,7 +237,7 @@ fn check_response(
     }
 
     if let Some(host) = publisher {
-        let delay = crate::openalex::retry_after(headers);
+        let delay = crate::provider_access::retry_after(headers);
         if matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
             host.restrict(delay);
             if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -296,7 +296,7 @@ async fn fetch(
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                ArchiveRestriction(crate::openalex::retry_after(response.headers())),
+                ArchiveRestriction(crate::provider_access::retry_after(response.headers())),
             ));
         }
 
@@ -580,6 +580,37 @@ mod tests {
         assert!(repository_redirect(Repository::WorldBank, &bank, &mirror).is_some());
         let other = mirror.replace("report.pdf", "other.pdf");
         assert!(repository_redirect(Repository::WorldBank, &bank, &other).is_none());
+    }
+
+    #[test]
+    fn edition_repairs_apply_source_rules_before_writing_to_the_cache() {
+        // A file in place of the cache directory stops allowed URLs before DNS.
+        let blocked = NamedTempFile::new().unwrap();
+        let cache_error = fs::create_dir_all(blocked.path()).unwrap_err().kind();
+        let cache = PdfCache::new(blocked.path().to_owned());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let digest = "a".repeat(64);
+        let doaj = PaperId::doaj("0123456789abcdef0123456789abcdef", &digest).unwrap();
+        let work = PaperId::openalex("W42", &digest).unwrap();
+        let article = PaperId::europe_pmc("PMC42", std::num::NonZeroU32::MIN, &digest).unwrap();
+        let repair = |id: &PaperId, url: &str| {
+            runtime
+                .block_on(cache.stage_edition(id, url))
+                .unwrap_err()
+                .kind()
+        };
+
+        let preprint = "https://arxiv.org/pdf/2501.01234";
+        assert_eq!(repair(&doaj, preprint), io::ErrorKind::InvalidInput);
+        assert_eq!(repair(&work, preprint), cache_error);
+
+        let archive = article.archive_url().unwrap();
+        assert_eq!(repair(&article, &archive), cache_error);
+        assert!(cache.europe.available().is_ok());
     }
 
     #[test]

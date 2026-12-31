@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use super::{DiscoveryError, Provider};
 use crate::paper::{Paper, PaperId};
+use crate::{provider::Provider, search::DiscoveryError};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CitationDirection {
@@ -90,31 +90,5 @@ impl CitationRequest {
             .id
             .provider()
             .ok_or_else(|| "No citation index for this edition.".into())
-    }
-}
-
-impl super::Client {
-    pub fn submit_citations(&self, request: CitationRequest) -> Result<(), DiscoveryError> {
-        self.cancel_citations();
-        let provider = request.provider()?;
-        if !self.sources.get().allows(provider) {
-            return Err("Citation source is disabled.".into());
-        }
-
-        self.openalex
-            .as_ref()
-            .ok_or("Discovery requires a PDF cache")?
-            .citations
-            .submit(request)
-    }
-
-    pub fn cancel_citations(&self) {
-        if let Some(client) = &self.openalex {
-            client.citations.cancel();
-        }
-    }
-
-    pub fn try_citations(&self) -> Option<CitationCompletion> {
-        self.openalex.as_ref()?.citations.poll()
     }
 }

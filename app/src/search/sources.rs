@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Feed, OpenAlexFilter, Provider, Repository, Route};
 use crate::catalog::Catalog;
+use crate::provider::{Feed, OpenAlexFilter, Provider, Repository, Route};
 
 /// Settings always enables a provider. A screen can narrow that set to none.
 /// Persist names so the bit positions stay private to this process.

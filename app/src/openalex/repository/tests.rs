@@ -263,8 +263,10 @@ fn psyarxiv_checks_the_listed_version_and_native_ancestry_before_fetching() {
 
     let work = &page.results[0];
     let version = NonZeroU32::new(2).unwrap();
-    let details = psyarxiv::version_url("abcd3", version);
+    let details = preprint::version_url("abcd3", version);
     let file = work.copies().pop().unwrap();
+    assert!(!preprint::available(b"not JSON", "abcd3", version, &file));
+
     let available = json!({
         "id":"abcd3", "version":2, "state":"published", "filesAvailable":true,
         "fileUrl":"/preprint/abcd3/v2.pdf"
@@ -493,7 +495,14 @@ fn repository_metadata_honors_totals_withdrawals_and_backoff() {
     let cache = PdfCache::new(directory.path().to_owned());
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let runtime = runtime();
-    let fetch = || runtime.block_on(fetch_metadata(&cache, &http, Repository::Osti, url.clone()));
+    let fetch = || {
+        runtime.block_on(fetch_metadata(
+            &cache.repositories,
+            &http,
+            Repository::Osti,
+            url.clone(),
+        ))
+    };
     let page = fetch().unwrap().unwrap();
     assert_eq!(page.total, Some(41));
     assert_eq!(page.bytes, b"[]");

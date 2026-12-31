@@ -39,6 +39,8 @@ use ratatui_image::{
     sliced::{SlicedImage, SlicedProtocol},
 };
 
+pub(crate) use crate::theme::KITTY_PLACEHOLDER;
+
 use super::{
     herdr::HerdrPage,
     layout::{ColumnCrop, MAX_FIT_WIDTH_PIXELS, PageSlice},
@@ -55,7 +57,6 @@ const MAX_INLINE_UPLOAD_EDGE_PIXELS: u32 = 1600;
 // scratch space to 16 MiB for small adjustments to a cached reader page.
 const MAX_RESIZE_SCRATCH_PIXELS: u64 = 1024 * 1024;
 const DEFAULT_CELL_SIZE: FontSize = FontSize::new(10, 20);
-pub(crate) const KITTY_PLACEHOLDER: char = '\u{10eeee}';
 const TMUX_PASSTHROUGH: &str = "allow-passthrough";
 // Tmux reports discarded output on a 100 ms timer. Wait for it to account
 // for the loss and have a chance to resume forwarding before replaying.

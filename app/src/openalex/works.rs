@@ -5,9 +5,10 @@ use serde::Deserialize;
 use time::{Date, Duration, format_description::well_known::Iso8601};
 
 use crate::{
-    discovery::{Feed, OpenAlexFilter, Query, Route},
     paper::{Paper, PaperId, Publication},
     pdf::external_url,
+    provider::{Feed, OpenAlexFilter, Route},
+    search::Query,
 };
 
 pub(super) const PAGE_SIZE: usize = 25;

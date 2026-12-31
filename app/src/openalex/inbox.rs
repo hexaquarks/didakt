@@ -8,7 +8,7 @@ use time::{Date, Duration};
 use tokio::sync::{Semaphore, watch};
 
 use super::{DiscoveryError, MAX_PARALLEL_PDFS, Page, Paper, SEARCH_LIMIT, Shared, Worker, works};
-use crate::discovery::{OpenAlexFilter, Provider, Repository, Route};
+use crate::provider::{OpenAlexFilter, Provider, Repository, Route};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArrivalFilter {
@@ -203,7 +203,7 @@ impl Worker {
     ) -> Result<ArrivalBatch, DiscoveryError> {
         if let ArrivalFilter::Doaj(key) = request.filter
             && crate::taxonomy::subscription_route(key)
-                != Some(crate::discovery::Route::Doaj(Some(key)))
+                != Some(crate::provider::Route::Doaj(Some(key)))
         {
             return Err("Unknown DOAJ subject.".into());
         }
@@ -216,7 +216,7 @@ impl Worker {
 
         if let ArrivalFilter::EuropePmc(key) = request.filter
             && crate::taxonomy::subscription_route(key)
-                != Some(crate::discovery::Route::EuropePmc(Some(key)))
+                != Some(crate::provider::Route::EuropePmc(Some(key)))
         {
             return Err("Unknown Europe PMC subject.".into());
         }
@@ -882,6 +882,24 @@ mod tests {
         assert!(sample.complete_days.is_empty());
         assert!(sample.exhausted_days.is_empty());
         assert_eq!(sample.day_offsets, [(today, 0)]);
+    }
+
+    #[test]
+    fn europe_pmc_rejects_a_subject_from_another_provider_before_fetching() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Shared::new(cache, reqwest::Client::new(), Quota::default());
+        let mut worker = Worker::new(Rc::new(shared));
+        let mut check = request();
+        check.filter = ArrivalFilter::EuropePmc("doaj:cardiology-and-cardiovascular-medicine");
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (send, _) = mpsc::channel();
+        let result = runtime.block_on(worker.arrivals(check, &send));
+
+        assert_eq!(result.err(), Some("Unknown Europe PMC subject.".into()));
     }
 
     #[test]

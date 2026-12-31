@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
+use crate::provider_access::retry_after;
 use reqwest::{StatusCode, header::HeaderMap};
-use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 use tokio::time::Instant;
 
 use super::{DiscoveryError, RATE_LIMIT};
@@ -132,16 +132,6 @@ impl Quota {
             budget.retry = now.checked_add(delay).or(Some(now + QUOTA_PAUSE));
         }
     }
-}
-
-pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get("retry-after")?.to_str().ok()?;
-    if let Ok(seconds) = value.parse() {
-        return Some(Duration::from_secs(seconds));
-    }
-
-    let date = OffsetDateTime::parse(value, &Rfc2822).ok()?;
-    (date - OffsetDateTime::now_utc()).try_into().ok()
 }
 
 impl Default for OpenAlexQuota {

@@ -6,13 +6,16 @@ use std::{
     time::Duration,
 };
 
-use reqwest::{StatusCode, header::HeaderMap};
+use reqwest::{StatusCode, Url, header::HeaderMap};
 use tokio::{
     sync::{Mutex as Schedule, Semaphore, SemaphorePermit},
     time::Instant,
 };
 
-use crate::discovery::{DiscoveryError, Provider, Repository, Sources};
+use crate::{
+    provider::{Provider, Repository},
+    search::{DiscoveryError, Sources},
+};
 
 /// Browse, Following, reader downloads and indirect archive links share a
 /// schedule. A pause applies to the whole repository, not just one endpoint.
@@ -122,7 +125,7 @@ impl Gate {
     }
 
     pub(crate) fn observe(&self, status: StatusCode, headers: &HeaderMap) {
-        let retry = crate::openalex::retry_after(headers);
+        let retry = super::retry_after(headers);
         if retry.is_some() || matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) {
             self.pause(retry);
         }
@@ -137,9 +140,89 @@ impl Gate {
     }
 }
 
+pub(crate) const INVALID: &str = "Could not read repository results.";
+
+pub(crate) struct Response {
+    pub bytes: Vec<u8>,
+    pub total: Option<usize>,
+}
+
+pub(crate) async fn fetch_metadata(
+    access: &Access,
+    http: &reqwest::Client,
+    repo: Repository,
+    url: Url,
+) -> Result<Option<Response>, DiscoveryError> {
+    let gate = access.gate(repo);
+    let _permit = gate.reserve(repo).await?;
+
+    let mut request = http.get(url);
+    if repo == Repository::Osti {
+        request = request.header(reqwest::header::ACCEPT, "application/json");
+    }
+
+    let mut response = request
+        .send()
+        .await
+        .map_err(|error| DiscoveryError::transport(&error, super::UNAVAILABLE.into()))?;
+
+    gate.observe(response.status(), response.headers());
+    gate.available(repo)?;
+
+    let status = response.status();
+    if matches!(status.as_u16(), 404 | 410) {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(DiscoveryError::http(
+            status,
+            format!("{} returned HTTP {status}.", repo.name()),
+        ));
+    }
+
+    // OSTI reports the total only in a header.
+    let total = response
+        .headers()
+        .get("x-total-count")
+        .and_then(|value| value.to_str().ok()?.parse().ok());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| INVALID)? {
+        if chunk.len() > super::MAX_RESPONSE_BYTES - bytes.len() {
+            return Err("Repository response exceeds the size limit.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(Some(Response { bytes, total }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_timeout_allows_fallback_but_an_invalid_request_does_not() {
+        // Keep the connection open without serving a response.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let access = Access::default();
+
+        let timeout = runtime.block_on(fetch_metadata(&access, &http, Repository::Hal, endpoint));
+        assert!(matches!(timeout, Err(DiscoveryError::Unavailable(_))));
+
+        let invalid = Url::parse("file:///metadata").unwrap();
+        let rejected = runtime.block_on(fetch_metadata(&access, &http, Repository::Elife, invalid));
+        assert!(matches!(rejected, Err(DiscoveryError::Failed(_))));
+    }
 
     #[test]
     fn only_repository_outages_trigger_preview_retries() {

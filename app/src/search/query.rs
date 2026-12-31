@@ -1,24 +1,8 @@
 use time::{Date, OffsetDateTime};
 
-use super::Route;
+use crate::provider::{Feed, Route};
 
 pub(crate) const MAX_RESULTS: usize = 25;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Feed {
-    #[default]
-    Recent,
-    BestMatch,
-    MostCited,
-    Popular,
-    Hot,
-}
-
-impl Feed {
-    pub(crate) fn is_trending(self) -> bool {
-        matches!(self, Self::Hot | Self::Popular)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PublicationWindow {

@@ -4,7 +4,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::discovery::{Provider, Repository};
+use crate::provider::{Provider, Repository};
 
 // Untagged keeps the existing arXiv record and every embedded reference intact.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
