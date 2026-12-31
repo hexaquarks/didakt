@@ -69,13 +69,14 @@
 
 <Guide
     {chapters}
+    appearance="docs"
     title="Getting started"
     summary="Install Didakt, find a paper and bring its references into your next draft."
 >
     <section id="install">
         <h2>Install Didakt</h2>
         <h3><a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> (macOS and Linux)</h3>
-        <Command command={brew} />
+        <Command appearance="terminal" command={brew} />
         <p>Run <code>didakt</code> to open your library.</p>
 
         <h3>Download a binary</h3>
@@ -109,16 +110,16 @@
             <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>.
         </p>
         <p>Install the latest stable version, then run <code>didakt</code>.</p>
-        <Command command={cargo} />
+        <Command appearance="terminal" command={cargo} />
 
         <h3 id="run-from-source">Run from source</h3>
         <p>
             Use <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
             <a href="#source">Cargo</a> to run the latest code on <code>main</code>.
         </p>
-        <Command command="git clone https://github.com/hexaquarks/didakt.git" />
-        <Command command="cd didakt" />
-        <Command command="cargo run --locked" />
+        <Command appearance="terminal" command="git clone https://github.com/hexaquarks/didakt.git" />
+        <Command appearance="terminal" command="cd didakt" />
+        <Command appearance="terminal" command="cargo run --locked" />
 
         <h3>If a Cargo build reports missing tools or libraries</h3>
         <ul>
@@ -422,7 +423,7 @@
             Linux, check that <code>mutool</code> is on your <code>PATH</code>. If the command prints no path,
             install MuPDF tools and start Didakt again.
         </p>
-        <Command command="command -v mutool" />
+        <Command appearance="terminal" command="command -v mutool" />
         <p>
             If only one paper fails, check whether the source offers an accessible PDF. Press <kbd>r</kbd> in the
             reader to retry.

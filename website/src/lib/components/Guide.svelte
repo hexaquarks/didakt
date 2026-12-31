@@ -6,9 +6,10 @@
         summary: string;
         chapters: { id: string; title: string }[];
         children: Snippet;
+        appearance?: 'docs';
     }
 
-    let { title, summary, chapters, children }: Props = $props();
+    let { title, summary, chapters, children, appearance }: Props = $props();
 
     let article: HTMLElement;
     let navigation: HTMLElement;
@@ -58,7 +59,7 @@
     });
 </script>
 
-<div class="guide wrap">
+<div class={['guide wrap', { docs: appearance === 'docs' }]}>
     <nav bind:this={navigation} aria-label="On this page">
         {#each chapters as chapter}
             <a href={'#' + chapter.id} aria-current={active === chapter.id ? 'location' : undefined}>
@@ -213,6 +214,102 @@
         color: var(--ink);
     }
 
+    .docs {
+        --body: system-ui, sans-serif;
+        --page: #181c20;
+        --rule: #2b3238;
+        --tint: #152a30;
+        grid-template-columns: minmax(190px, 1fr) minmax(0, 720px) minmax(0, 0.4fr);
+        padding-top: clamp(28px, 3vw, 46px);
+    }
+
+    .docs nav {
+        gap: 2px;
+        padding: 8px;
+        border: 1px solid var(--rule);
+        border-radius: 10px;
+        background: #101315;
+    }
+
+    .docs nav a {
+        padding: 8px 12px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+    }
+
+    .docs nav a[aria-current] {
+        border-color: #30616c;
+        box-shadow: inset 2px 0 var(--accent);
+        font-weight: 650;
+    }
+
+    .docs article {
+        color: #ccd1d6;
+        font: 400 17px/1.65 var(--body);
+    }
+
+    .docs article :global(p strong),
+    .docs article :global(li strong) {
+        color: var(--ink);
+    }
+
+    .docs header {
+        margin-bottom: 24px;
+    }
+
+    .docs h1,
+    .docs article :global(h2) {
+        font-family: var(--body);
+        font-weight: 700;
+    }
+
+    .docs h1 {
+        margin-bottom: 8px;
+        font-size: clamp(34px, 4vw, 48px);
+    }
+
+    .docs header p {
+        line-height: 1.55;
+    }
+
+    .docs article :global(section) {
+        padding-top: 26px;
+    }
+
+    .docs article :global(h2) {
+        margin-bottom: 16px;
+        font-size: clamp(25px, 2.5vw, 32px);
+    }
+
+    .docs article :global(h3) {
+        margin-top: 26px;
+        font: 650 1.16em/1.3 var(--body);
+    }
+
+    .docs article :global(h2 + h3) {
+        margin-top: 0;
+    }
+
+    .docs article :global(p + ul),
+    .docs article :global(p + ol),
+    .docs article :global(ul + p) {
+        margin-top: 12px;
+    }
+
+    .docs article :global(.command + .command) {
+        margin-top: 10px;
+    }
+
+    .docs article :global(p code),
+    .docs article :global(li code) {
+        padding: 0.12em 0.35em;
+        border-radius: 4px;
+        background: var(--page);
+        color: #e1e6eb;
+        box-decoration-break: clone;
+        -webkit-box-decoration-break: clone;
+    }
+
     @media (max-width: 1100px) {
         .guide {
             grid-template-columns: minmax(170px, 1fr) minmax(0, 3fr);
@@ -246,6 +343,29 @@
 
         article :global(section) {
             padding-block: 30px;
+        }
+
+        .docs {
+            padding-top: 22px;
+        }
+
+        .docs nav {
+            gap: 2px 6px;
+            margin-bottom: 24px;
+            font-size: 14px;
+        }
+
+        .docs nav a {
+            padding: 7px 8px;
+            color: var(--secondary);
+        }
+
+        .docs nav a[aria-current] {
+            color: var(--accent);
+        }
+
+        .docs article {
+            font-size: 16px;
         }
     }
 </style>
