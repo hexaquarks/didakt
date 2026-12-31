@@ -41,6 +41,8 @@ source for the full recipe list.
 
 ## Task guides
 
+- To diagnose a bug or slowdown, use [investigate-problem](.agents/skills/investigate-problem/SKILL.md).
+- To check a change before review, use [verify-change](.agents/skills/verify-change/SKILL.md).
 - For terminal changes, follow the [UI guidelines](docs/ui/guidelines.md) and
   use the [terminal review skill](.agents/skills/terminal-ui-review/SKILL.md)
   for fixture setup and keyboard checks.
