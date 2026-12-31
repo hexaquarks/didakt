@@ -232,7 +232,8 @@ impl Annotations {
                 }
                 frame.render_widget(annotation_line(mark, text), row);
                 if offset == 0 {
-                    let page = Line::styled(mark.page.to_string(), theme::ACCENT);
+                    // A line style would also recolor the marker and excerpt.
+                    let page = Line::from(mark.page.to_string().fg(theme::ACCENT));
                     frame.render_widget(page.right_aligned(), row);
                 }
             }
@@ -359,6 +360,42 @@ mod tests {
             let line = annotation_line(&mark, "文献");
             assert_eq!(line.spans[1].style.fg, color);
             assert_eq!(line.to_string(), " ▁ 文献");
+        }
+    }
+
+    #[test]
+    fn wrapped_underlines_keep_their_ink_beside_the_page_number() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01235", std::num::NonZeroU32::MIN);
+        let mut graphics = PageGraphics::default();
+        graphics.open_highlights(Some(directory.path()), &id);
+        graphics.save_mark_for_test(8, 0.2);
+
+        let mut list = Annotations {
+            marks: graphics.saved_highlights().collect(),
+            excerpts: vec![Excerpt::default()],
+            ..Default::default()
+        };
+        list.marks[0].underline = true;
+        list.excerpts[0].text = Some("alpha bravo".into());
+
+        let [r, g, b] = list.marks[0].color.rgb();
+        let mut terminal = Terminal::new(TestBackend::new(12, 2)).unwrap();
+        for focused in [false, true] {
+            terminal
+                .draw(|frame| {
+                    list.draw_rows(frame, frame.area(), focused);
+                })
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            for y in 0..2 {
+                assert_eq!(buffer[(1, y)].symbol(), "▁");
+                assert_eq!(buffer[(1, y)].fg, Color::Rgb(r, g, b));
+                assert_eq!(buffer[(3, y)].fg, theme::TEXT);
+            }
+            assert_eq!(buffer[(11, 0)].symbol(), "8");
+            assert_eq!(buffer[(11, 0)].fg, theme::ACCENT);
         }
     }
 

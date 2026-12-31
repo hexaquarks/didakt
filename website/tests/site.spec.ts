@@ -246,7 +246,7 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(164);
+    await expect(page.locator('.binding')).toHaveCount(165);
     await expect(page.getByText('About Didakt', { exact: true })).toBeVisible();
 });
 

@@ -124,7 +124,7 @@ test('the toolbar skips unavailable buttons and leaves the document reachable by
     const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
     await expect(drawer).toBeVisible();
     await page.keyboard.press('Shift+A');
-    await expect(drawer.getByRole('status')).toHaveText('No highlights');
+    await expect(drawer.getByRole('status')).toHaveText('No annotations');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(page.locator('.count')).toHaveText('4/9');
