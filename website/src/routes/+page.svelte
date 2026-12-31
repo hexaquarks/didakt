@@ -11,6 +11,12 @@
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
     import { brew, cargo, download, examples, type Example } from '../lib/site';
 
+    const installMethods = [
+        { name: 'Homebrew', note: 'macOS and Linux' },
+        { name: 'Cargo', note: 'Requires Rust' },
+        { name: 'Download', note: 'macOS, Linux, and Windows x64' }
+    ];
+
     const session = useSession();
     let method = $state('Homebrew');
     let workspace = $derived(session.current);
@@ -142,27 +148,34 @@
         <h2 id="install-title">Install Didakt</h2>
         <div class="methods">
             <div class="choices" role="group" aria-label="Installation method">
-                {#each ['Homebrew', 'Cargo', 'Download'] as choice}
+                {#each installMethods as { name }}
                     <button
                         disabled={!session.ready}
-                        aria-pressed={method === choice}
-                        onclick={() => (method = choice)}
+                        aria-pressed={method === name}
+                        onclick={() => (method = name)}
                     >
-                        {choice}
+                        {name}
                     </button>
                 {/each}
             </div>
-            {#if method === 'Download'}
-                <a class="button" href={download} target="_blank" rel="noreferrer">
-                    Download
-                    <ExternalLink size={16} />
-                </a>
-            {:else}
-                {#key method}
-                    <Command command={method === 'Homebrew' ? brew : cargo} />
-                {/key}
-            {/if}
-            <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
+            <div class="install-content">
+                {#if method === 'Download'}
+                    <a class="button" href={download} target="_blank" rel="noreferrer">
+                        Download
+                        <ExternalLink size={16} />
+                    </a>
+                {:else}
+                    {#key method}
+                        <Command command={method === 'Homebrew' ? brew : cargo} />
+                    {/key}
+                {/if}
+            </div>
+            <div class="install-footer">
+                {#each installMethods as { name, note }}
+                    <span class={['install-note', { current: method === name }]}>{note}</span>
+                {/each}
+                <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
+            </div>
         </div>
     </section>
 
@@ -464,22 +477,37 @@
     }
 
     .methods {
+        position: relative;
         min-width: 0;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: var(--page);
     }
 
     .choices {
         display: flex;
-        gap: clamp(12px, 2vw, 26px);
-        margin-bottom: 16px;
         border-bottom: 1px solid var(--rule);
+        border-radius: 7px 7px 0 0;
+        background: var(--paper);
     }
 
     .choices button {
-        min-height: 42px;
+        min-height: 44px;
+        padding-inline: clamp(10px, 2vw, 20px);
+        margin-bottom: -1px;
+        border-top: 2px solid transparent;
+        border-right: 1px solid var(--rule);
+        border-bottom: 1px solid var(--rule);
         font-size: clamp(13px, 3.5vw, 15px);
         color: var(--secondary);
-        border-bottom: 2px solid transparent;
-        margin-bottom: -1px;
+    }
+
+    .choices button:first-child {
+        border-top-left-radius: 7px;
+    }
+
+    .choices button:focus-visible {
+        outline-offset: -4px;
     }
 
     .choices button:hover {
@@ -487,15 +515,72 @@
     }
 
     .choices button[aria-pressed='true'] {
-        border-color: var(--accent);
+        border-top-color: var(--accent);
+        border-bottom-color: var(--page);
+        background: var(--page);
         color: var(--accent);
     }
 
-    .methods .text-link {
-        display: flex;
-        width: fit-content;
-        font-size: 14px;
-        margin-top: 16px;
+    .install-content {
+        display: grid;
+        align-items: center;
+        min-height: 68px;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .install-content :global(.command) {
+        border: 0;
+    }
+
+    .install-content :global(.copy) {
+        position: static;
+    }
+
+    /* Keep copy feedback clear of every control in the panel. */
+    .install-content :global(.copy [role='status']) {
+        right: 6px;
+        bottom: calc(100% + 4px);
+        pointer-events: none;
+    }
+
+    .install-content .button {
+        justify-self: start;
+        min-height: 44px;
+        margin-inline: 12px;
+    }
+
+    .install-footer {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 12px;
+        padding-inline: clamp(10px, 2vw, 16px);
+        border-radius: 0 0 7px 7px;
+        background: var(--paper);
+        color: var(--secondary);
+        font-size: 13px;
+    }
+
+    /* Size the footer for the longest note so switching methods keeps the guide in place. */
+    .install-note {
+        grid-area: 1 / 1;
+        padding-block: 6px;
+        visibility: hidden;
+    }
+
+    .install-note.current {
+        visibility: visible;
+    }
+
+    .install-footer .text-link {
+        grid-area: 1 / 2;
+        min-height: 44px;
+        color: inherit;
+    }
+
+    .install-footer .text-link:hover {
+        color: var(--accent);
     }
 
     .experiment p {
@@ -622,6 +707,15 @@
     }
 
     @media (max-width: 560px) {
+        .choices button {
+            flex: 1;
+        }
+
+        .choices button:last-child {
+            border-right: 0;
+            border-top-right-radius: 7px;
+        }
+
         .tools span {
             display: none;
         }
