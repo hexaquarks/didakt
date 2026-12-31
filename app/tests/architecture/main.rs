@@ -142,3 +142,55 @@ fn rejects_conditional_paths_that_would_skip_a_platform() {
         ("win.rs", "use crate::ui;"),
     ]);
 }
+
+#[test]
+fn root_reexports_do_not_create_a_module() {
+    let graph = fixture(&[(
+        "lib.rs",
+        r#"
+        mod paper {}
+        pub use crate::paper::Paper;
+        pub use paper::PaperId;
+    "#,
+    )]);
+    assert!(violations(&graph, &[("paper", &[])]).is_empty());
+}
+
+#[test]
+fn nested_test_attributes_only_exclude_the_guarded_code() {
+    for member in [
+        "struct A { #[cfg(test)] id: crate::paper::PaperId }",
+        "impl A { #[cfg(test)] const ID: Option<crate::paper::PaperId> = None; }",
+        "trait A { #[cfg(test)] type Id: crate::paper::Key; }",
+        "fn f() { #[cfg(test)] { crate::paper::load(); } }",
+        "fn f() { #[cfg(test)] let id = crate::paper::load(); }",
+        "fn f() { #[cfg(test)] crate::paper::load(); }",
+    ] {
+        let source =
+            format!("mod data {{ {member} use crate::disk; }} mod disk {{}} mod paper {{}}");
+        let graph = fixture(&[("lib.rs", &source)]);
+        assert!(!graph["data"].contains_key("paper"), "{member}");
+        assert!(graph["data"].contains_key("disk"), "{member}");
+
+        let production = source.replace("#[cfg(test)]", "");
+        let graph = fixture(&[("lib.rs", &production)]);
+        assert!(graph["data"].contains_key("paper"), "{member}");
+    }
+}
+
+#[test]
+fn checks_grouped_imports_in_macro_bodies() {
+    let graph = fixture(&[(
+        "lib.rs",
+        r#"
+        mod data {
+            macro_rules! import {
+                () => { use crate::{paper::PaperId, ui::View as Screen}; }
+            }
+            import!();
+        }
+    "#,
+    )]);
+    assert!(graph["data"].contains_key("paper"));
+    assert!(graph["data"].contains_key("ui"));
+}

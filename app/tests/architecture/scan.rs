@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
 use syn::ext::IdentExt;
+use syn::parse::discouraged::Speculative;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
-use syn::{Attribute, Item, Meta, Token, UseTree};
+use syn::{Attribute, Meta, Token, UseTree};
 
 // Keep the first source location per dependency so one new import doesn't flood CI.
 pub type Graph = BTreeMap<String, BTreeMap<String, String>>;
@@ -46,10 +47,17 @@ impl Scanner<'_> {
                 error.span().start().line
             )
         });
-        self.visit_file(&file);
+        if !test_only(&file.attrs) {
+            self.visit_file(&file);
+        }
     }
 
     fn record<'a>(&mut self, mut segments: impl Iterator<Item = &'a Ident>) {
+        // The library root can re-export a module's API without creating a caller.
+        if self.depth == 0 {
+            return;
+        }
+
         let Some(first) = segments.next() else {
             return;
         };
@@ -106,6 +114,15 @@ impl Scanner<'_> {
     fn macro_paths(&mut self, tokens: TokenStream) {
         let scan = |input: ParseStream| {
             while !input.is_empty() {
+                if input.peek(Token![use]) {
+                    let fork = input.fork();
+                    if let Ok(item) = fork.parse::<syn::ItemUse>() {
+                        self.imports(&item.tree, &mut Vec::new());
+                        input.advance_to(&fork);
+                        continue;
+                    }
+                }
+
                 if input.peek(Token![crate]) || input.peek(Token![super]) {
                     let mut segments = vec![input.call(Ident::parse_any)?];
                     while input.peek(Token![::]) && input.peek3(Ident::peek_any) {
@@ -125,32 +142,66 @@ impl Scanner<'_> {
     }
 }
 
-impl<'ast> Visit<'ast> for Scanner<'_> {
-    fn visit_item(&mut self, item: &'ast Item) {
-        let attrs = match item {
-            Item::Const(i) => &i.attrs,
-            Item::Enum(i) => &i.attrs,
-            Item::Fn(i) => &i.attrs,
-            Item::Impl(i) => &i.attrs,
-            Item::Macro(i) => &i.attrs,
-            Item::Mod(i) => &i.attrs,
-            Item::Static(i) => &i.attrs,
-            Item::Struct(i) => &i.attrs,
-            Item::Trait(i) => &i.attrs,
-            Item::Type(i) => &i.attrs,
-            Item::Use(i) => &i.attrs,
-            _ => return visit::visit_item(self, item),
-        };
-        if !test_only(attrs) {
-            visit::visit_item(self, item);
+// Syn stores attributes on each variant, including expressions and associated items.
+// Skip the entire guarded subtree before collecting any paths from it.
+macro_rules! visit_production {
+    ($visit:ident, $kind:ident, $($variant:ident),+ $(,)?) => {
+        fn $visit(&mut self, node: &'ast syn::$kind) {
+            let guarded = match node {
+                $(syn::$kind::$variant(item) => test_only(&item.attrs),)+
+                _ => false,
+            };
+            if !guarded {
+                visit::$visit(self, node);
+            }
         }
-    }
+    };
+    ($visit:ident, $kind:ident) => {
+        fn $visit(&mut self, node: &'ast syn::$kind) {
+            if !test_only(&node.attrs) {
+                visit::$visit(self, node);
+            }
+        }
+    };
+}
 
-    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
-        if !test_only(&method.attrs) {
-            visit::visit_impl_item_fn(self, method);
-        }
-    }
+impl<'ast> Visit<'ast> for Scanner<'_> {
+    visit_production!(
+        visit_item,
+        Item,
+        Const,
+        Enum,
+        ExternCrate,
+        Fn,
+        ForeignMod,
+        Impl,
+        Macro,
+        Mod,
+        Static,
+        Struct,
+        Trait,
+        TraitAlias,
+        Type,
+        Union,
+        Use,
+    );
+    visit_production!(visit_impl_item, ImplItem, Const, Fn, Macro, Type);
+    visit_production!(visit_trait_item, TraitItem, Const, Fn, Macro, Type);
+    visit_production!(visit_foreign_item, ForeignItem, Fn, Static, Type, Macro);
+    visit_production!(
+        visit_expr, Expr, Array, Assign, Async, Await, Binary, Block, Break, Call, Cast, Closure,
+        Const, Continue, Field, ForLoop, Group, If, Index, Infer, Let, Lit, Loop, Macro, Match,
+        MethodCall, Paren, Path, Range, RawAddr, Reference, Repeat, Return, Struct, Try, TryBlock,
+        Tuple, Unary, Unsafe, While, Yield,
+    );
+    visit_production!(visit_local, Local);
+    visit_production!(visit_stmt_macro, StmtMacro);
+    visit_production!(visit_arm, Arm);
+    visit_production!(visit_variant, Variant);
+    visit_production!(visit_field, Field);
+    visit_production!(visit_field_value, FieldValue);
+    visit_production!(visit_pat_type, PatType);
+    visit_production!(visit_receiver, Receiver);
 
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
         let name = module.ident.unraw().to_string();
