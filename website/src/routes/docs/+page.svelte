@@ -35,14 +35,14 @@
     ];
 
     const chapters = [
-        { id: 'install', title: 'Installation' },
+        { group: 'Setup', id: 'install', title: 'Installation' },
         { id: 'terminal-compatibility', title: 'Terminal compatibility' },
-        { id: 'browse', title: 'Find a paper' },
+        { group: 'Working with papers', id: 'browse', title: 'Find a paper' },
         { id: 'providers', title: 'Search providers' },
         { id: 'read', title: 'Read a PDF' },
         { id: 'library', title: 'Queue and projects' },
         { id: 'notes', title: 'Notes and notebooks' },
-        { id: 'cite', title: 'Citations and export' },
+        { group: 'Export and support', id: 'cite', title: 'Citations and export' },
         { id: 'chat', title: 'AI Chat' },
         { id: 'help', title: 'Troubleshooting' }
     ];
@@ -443,85 +443,126 @@
 </Guide>
 
 <style>
-    :global(.guide.docs-guide) {
-        --body: system-ui, sans-serif;
-        --page: #171b1f;
-        --rule: #2a3035;
-        --tint: #11252a;
-        padding-top: clamp(24px, 3vw, 42px);
+    :global(html:has(.docs-guide)) {
+        --paper: #121518;
+        --page: #1d2228;
+        --rule: #2c3239;
+        --ink: #f0f4f7;
+        --secondary: #b8c3ce;
+        --tint: #143139;
     }
 
-    :global(.docs-guide > nav) {
-        padding-top: 0;
-        margin-top: 4px;
+    :global(body:has(.docs-guide) .masthead.wrap) {
+        width: 100%;
+        padding: 12px clamp(20px, 3vw, 56px);
+    }
+
+    :global(body:has(.docs-guide) .masthead .brand img) {
+        width: clamp(132px, 13vw, 170px);
+    }
+
+    :global(.guide.wrap.docs-guide) {
+        --body: system-ui, sans-serif;
+        --rail: clamp(250px, 23vw, 340px);
+        display: grid;
+        width: 100%;
+        padding: 0;
+        grid-template-columns: var(--rail) minmax(0, 1fr);
+        gap: 0;
+        background: linear-gradient(to right, #0f1215 var(--rail), var(--paper) var(--rail));
+    }
+
+    :global(.guide.docs-guide > nav) {
+        top: 18px;
+        max-height: calc(100dvh - 36px);
+        padding: 32px clamp(20px, 2.2vw, 38px);
+        font: 450 15px/1.4 var(--body);
+    }
+
+    :global(.docs-guide > nav span) {
+        margin: 28px 0 10px;
+        font: 600 12px/1.5 var(--mono);
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        color: #97a7b6;
+    }
+
+    :global(.docs-guide > nav span:first-child) {
+        margin-top: 0;
     }
 
     :global(.guide.docs-guide > nav a) {
-        padding: 8px 14px;
+        padding: 7px 12px;
         border-left-width: 1px;
-        line-height: 1.45;
     }
 
     :global(.guide.docs-guide > nav a[aria-current]) {
-        border-radius: 0 4px 4px 0;
-        box-shadow: inset 1px 0 var(--accent);
-        font-weight: 650;
+        box-shadow: inset 2px 0 var(--accent);
+        font-weight: 600;
     }
 
-    :global(.docs-guide > article) {
-        max-width: 720px;
-        color: #cdd2d7;
-        font: 400 17px/1.65 var(--body);
+    :global(.guide.docs-guide > article) {
+        padding: 40px clamp(32px, 6vw, 112px) 80px;
+        border-left: 1px solid var(--rule);
+        color: #c3cdd7;
+        font: 400 18px/1.7 var(--body);
     }
 
-    :global(.docs-guide article > header) {
-        margin-bottom: 24px;
+    :global(.guide.docs-guide article > header),
+    :global(.docs-guide article > section) {
+        max-width: 780px;
     }
 
-    :global(.docs-guide article h1),
-    :global(.docs-guide article h2),
-    :global(.docs-guide article h3) {
+    :global(.guide.docs-guide article > header) {
+        margin-bottom: 32px;
+    }
+
+    :global(.guide.docs-guide article h1),
+    :global(.guide.docs-guide article h2),
+    :global(.guide.docs-guide article h3) {
         font-family: var(--body);
         color: var(--ink);
     }
 
-    :global(.docs-guide article h1) {
-        margin-bottom: 8px;
-        font-size: clamp(34px, 4vw, 48px);
+    :global(.guide.docs-guide article h1) {
+        margin-bottom: 10px;
+        font-size: clamp(38px, 4vw, 54px);
         letter-spacing: -0.04em;
     }
 
-    :global(.docs-guide article > header p) {
-        line-height: 1.55;
+    :global(.guide.docs-guide article > header p) {
+        font-size: 1.1em;
+        line-height: 1.5;
     }
 
     :global(.guide.docs-guide article > section) {
-        padding-top: 28px;
+        padding-block: 32px 52px;
     }
 
-    :global(.docs-guide article h2) {
-        margin-bottom: 16px;
-        font-size: clamp(25px, 2.3vw, 31px);
+    :global(.guide.docs-guide article h2) {
+        margin-bottom: 22px;
+        font-size: clamp(29px, 2.6vw, 36px);
     }
 
-    :global(.docs-guide article h3) {
-        font-size: 1.15em;
-        line-height: 1.3;
+    :global(.guide.docs-guide article h3) {
+        margin: 36px 0 14px;
+        font-size: 1.28em;
+        line-height: 1.35;
     }
 
-    :global(.docs-guide article h2 + h3) {
+    :global(.guide.docs-guide article h2 + h3) {
         margin-top: 0;
     }
 
     :global(.docs-guide article p + ul),
     :global(.docs-guide article p + ol),
     :global(.docs-guide article ul + p) {
-        margin-top: 12px;
+        margin-top: 16px;
     }
 
     :global(.guide.docs-guide article p code),
     :global(.guide.docs-guide article li code) {
-        padding: 0.1em 0.35em;
+        padding: 0.12em 0.35em;
         border-radius: 4px;
         background: var(--page);
         color: #e0e6eb;
@@ -530,11 +571,54 @@
     }
 
     :global(.docs-guide article .command) {
-        border-radius: 6px;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 10px;
+        padding: 0;
+        border-radius: 8px;
+        font-size: 15px;
+    }
+
+    :global(.docs-guide article .command::before) {
+        content: '';
+        grid-column: 1 / -1;
+        height: 32px;
+        border-radius: 7px 7px 0 0;
+        border-bottom: 1px solid var(--rule);
+        background:
+            radial-gradient(circle at 20px center, #47535e 4px, transparent 4.5px),
+            radial-gradient(circle at 34px center, #47535e 4px, transparent 4.5px),
+            radial-gradient(circle at 48px center, #47535e 4px, transparent 4.5px), #15191d;
+    }
+
+    :global(.docs-guide article .command > span),
+    :global(.docs-guide article .command > code) {
+        align-self: start;
+        padding-block: 16px;
+    }
+
+    :global(.docs-guide article .command > span) {
+        margin-left: 18px;
+    }
+
+    :global(.docs-guide article .command > .copy) {
+        margin-right: 6px;
+        color: var(--secondary);
+    }
+
+    :global(.docs-guide article .command:has(+ .command)) {
+        border-bottom: 0;
+        border-bottom-right-radius: 0;
+        border-bottom-left-radius: 0;
     }
 
     :global(.docs-guide article .command + .command) {
-        margin-top: 8px;
+        border-top-right-radius: 0;
+        border-top-left-radius: 0;
+    }
+
+    :global(.docs-guide article .command + .command::before) {
+        display: none;
     }
 
     :global(.docs-guide article .command > .copy:focus-visible) {
@@ -546,15 +630,27 @@
     }
 
     @media (max-width: 760px) {
-        :global(.docs-guide > nav) {
-            gap: 4px 8px;
-            margin: 0 0 24px;
+        :global(.guide.wrap.docs-guide) {
+            display: block;
+            background: var(--paper);
+        }
+
+        :global(.guide.docs-guide > nav) {
+            gap: 2px 6px;
+            padding: 16px var(--edge);
+            margin: 0;
+            max-height: none;
+            background: #0f1215;
+            border-bottom: 1px solid var(--rule);
             font-size: 14px;
+        }
+
+        :global(.docs-guide > nav span) {
+            display: none;
         }
 
         :global(.guide.docs-guide > nav a) {
             padding: 7px 8px;
-            border-left: 1px solid transparent;
             color: var(--secondary);
         }
 
@@ -562,8 +658,19 @@
             color: var(--accent);
         }
 
-        :global(.docs-guide > article) {
+        :global(.guide.docs-guide > article) {
+            padding: 26px var(--edge) 48px;
+            border: 0;
             font-size: 16px;
+        }
+
+        :global(.docs-guide article .command) {
+            gap: 0 6px;
+            font-size: 13px;
+        }
+
+        :global(.docs-guide article .command > span) {
+            margin-left: 10px;
         }
     }
 

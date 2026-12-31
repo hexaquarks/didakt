@@ -4,7 +4,7 @@
     interface Props {
         title: string;
         summary: string;
-        chapters: { id: string; title: string }[];
+        chapters: { id: string; title: string; group?: string }[];
         children: Snippet;
         class?: string;
     }
@@ -62,6 +62,9 @@
 <div class={['guide wrap', className]}>
     <nav bind:this={navigation} aria-label="On this page">
         {#each chapters as chapter}
+            {#if chapter.group}
+                <span>{chapter.group}</span>
+            {/if}
             <a href={'#' + chapter.id} aria-current={active === chapter.id ? 'location' : undefined}>
                 {chapter.title}
             </a>
