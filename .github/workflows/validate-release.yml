@@ -61,6 +61,7 @@ jobs:
       - name: Verify the crates.io archive and default dependency resolution
         run: |
           cargo publish --locked --dry-run
+          cargo package --locked --no-verify
           archive="$PWD/target/package/didakt-$VERSION.crate"
           cd "$RUNNER_TEMP"
           tar -xzf "$archive"

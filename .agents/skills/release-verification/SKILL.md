@@ -23,6 +23,7 @@ The second build checks the dependencies that a default installation resolves wi
 
 ```sh
 cargo publish --locked --dry-run
+cargo package --locked --no-verify
 version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "didakt").version')
 tmp=$(mktemp -d)
 tar -xzf "target/package/didakt-$version.crate" -C "$tmp"
