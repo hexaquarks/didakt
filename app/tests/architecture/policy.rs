@@ -39,8 +39,9 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     ),
     ("library", &["paper", "paper_files"]),
     ("loading", &[]),
-    ("markdown", &["math", "theme"]),
+    ("markdown", &["math", "mermaid", "theme"]),
     ("math", &[]),
+    ("mermaid", &[]),
     (
         "openalex",
         &[
@@ -89,6 +90,7 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     ("scrollbar", &["theme"]),
     ("search", &["catalog", "paper", "provider", "taxonomy"]),
     ("taxonomy", &["catalog", "provider"]),
+    ("terminal_input", &[]),
     ("theme", &[]),
     (
         "workspace",

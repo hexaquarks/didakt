@@ -43,6 +43,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check crates.io package contents and dependencies
+        run: cargo package --locked --no-verify
+
       - name: Run Clippy
         run: cargo clippy --locked --all-targets
 

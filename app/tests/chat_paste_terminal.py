@@ -15,7 +15,8 @@ from assistant_stream_terminal import CITATION, SCREEN_POLL_SECONDS, codex_fixtu
 from pdf_terminal import PAPER_ID, TIMEOUT, build_fixture_runner, create_profile, terminal_environment
 
 
-WIDTH = 132
+# Keep the full draft on one line so paste assertions can distinguish it from a wrapped prefix.
+WIDTH = 180
 HEIGHT = 24
 DRAFT_PREFIX = "Compare café: "
 DRAFT_SUFFIX = " in the study."
@@ -151,7 +152,7 @@ def exercise(binary, directory, capture_directory):
         expect("PDF terminal fixture")
         assert not bracketed_paste_enabled()
         press("C-x", "p", "Enter")
-        expect("1/2")
+        expect("1 / 2")
         press("C-j")
         press("Left")
         expect("Novice")

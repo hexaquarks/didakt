@@ -187,10 +187,7 @@ test('installation methods switch on the homepage and link to the guide', async 
 
     await button(install, 'Cargo').click();
     await button(install, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute(
-        'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
-    );
+    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
     await button(install, 'Download').click();
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
@@ -221,7 +218,7 @@ test('installation methods switch on the homepage and link to the guide', async 
 
     await expect(install.locator('.command code')).toHaveText([
         'brew install hexaquarks/tap/didakt',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0',
+        'cargo install didakt',
         'git clone https://github.com/hexaquarks/didakt.git',
         'cd didakt',
         'cargo run --locked'
@@ -230,10 +227,7 @@ test('installation methods switch on the homepage and link to the guide', async 
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute(
-        'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
-    );
+    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
 
     await page.goto('/docs/#run-from-source');
     await expect(install.getByRole('heading', { name: 'Run from source' })).toBeInViewport();
