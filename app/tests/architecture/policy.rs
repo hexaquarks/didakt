@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 
 use super::scan::Graph;
 
-// These are the direct module dependencies we have reviewed, including existing
-// cycles. Removing an import must also retire its permission.
+// Permissions cover direct imports only. The full graph must stay acyclic.
 pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     ("action_picker", &["theme"]),
     ("arxiv", &["paper", "provider", "search"]),
@@ -121,6 +120,11 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
 
 pub fn violations(graph: &Graph, policy: &[(&str, &[&str])]) -> Vec<String> {
     let mut errors = Vec::new();
+    let mut finished = BTreeSet::new();
+    for module in graph.keys() {
+        check_cycles(graph, module, &mut Vec::new(), &mut finished, &mut errors);
+    }
+
     for (module, dependencies) in graph {
         let Some((_, allowed)) = policy.iter().find(|(name, _)| name == module) else {
             errors.push(format!(
@@ -142,14 +146,8 @@ pub fn violations(graph: &Graph, policy: &[(&str, &[&str])]) -> Vec<String> {
                 continue;
             }
 
-            let mut path = vec![module.as_str()];
-            let cycle = if reaches(graph, target, module, &mut BTreeSet::new(), &mut path) {
-                format!(" This closes a cycle: {}.", path.join(" -> "))
-            } else {
-                String::new()
-            };
             errors.push(format!(
-                "{location}: {module} must not depend on {target}.{cycle} \
+                "{location}: {module} must not depend on {target}. \
                  Pass the required data in or move this operation to their caller."
             ));
         }
@@ -173,30 +171,31 @@ pub fn violations(graph: &Graph, policy: &[(&str, &[&str])]) -> Vec<String> {
     errors
 }
 
-fn reaches<'a>(
+fn check_cycles<'a>(
     graph: &'a Graph,
-    current: &'a str,
-    goal: &str,
-    visited: &mut BTreeSet<&'a str>,
+    module: &'a str,
     path: &mut Vec<&'a str>,
-) -> bool {
-    if !visited.insert(current) {
-        return false;
+    finished: &mut BTreeSet<&'a str>,
+    errors: &mut Vec<String>,
+) {
+    if finished.contains(module) {
+        return;
     }
-    path.push(current);
+    let Some(dependencies) = graph.get(module) else {
+        return;
+    };
 
-    if let Some(dependencies) = graph.get(current) {
-        if let Some((direct, _)) = dependencies.get_key_value(goal) {
-            path.push(direct);
-            return true;
-        }
-
-        for next in dependencies.keys() {
-            if reaches(graph, next, goal, visited, path) {
-                return true;
-            }
+    path.push(module);
+    for (target, location) in dependencies {
+        if let Some(start) = path.iter().position(|&name| name == target) {
+            let cycle = path[start..].join(" -> ");
+            errors.push(format!(
+                "{location}: dependency cycle: {cycle} -> {target}."
+            ));
+        } else {
+            check_cycles(graph, target, path, finished, errors);
         }
     }
     path.pop();
-    false
+    finished.insert(module);
 }

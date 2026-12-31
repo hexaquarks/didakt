@@ -99,10 +99,33 @@ fn reports_indirect_cycles_and_obsolete_permissions() {
             ("service", &["data"]),
         ],
     );
-    assert_eq!(errors.len(), 2);
-    assert!(errors[0].contains("lib.rs:1"));
+    assert_eq!(errors.len(), 3);
     assert!(errors[0].contains("data -> ui -> service -> data"));
-    assert!(errors[1].contains("data -> disk"));
+    assert!(errors[1].contains("lib.rs:1"));
+    assert!(errors[1].contains("data must not depend on ui"));
+    assert!(errors[2].contains("data -> disk"));
+}
+
+#[test]
+fn permissions_cannot_authorize_direct_or_indirect_cycles() {
+    let graph = fixture(&[(
+        "lib.rs",
+        r#"mod app { use crate::data; }
+        mod data { use crate::index; }
+        mod index { use crate::{data, search}; }
+        mod search { use crate::data; }"#,
+    )]);
+    let policy: &[(&str, &[&str])] = &[
+        ("app", &["data"]),
+        ("data", &["index"]),
+        ("index", &["data", "search"]),
+        ("search", &["data"]),
+    ];
+
+    let errors = violations(&graph, policy);
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].ends_with("lib.rs:3: dependency cycle: data -> index -> data."));
+    assert!(errors[1].ends_with("lib.rs:4: dependency cycle: data -> index -> search -> data."));
 }
 
 #[test]
