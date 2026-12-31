@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::paper::PaperId;
 use crate::paper_files;
 
+mod edition;
 #[cfg(test)]
 mod evidence_tests;
 mod external;
@@ -62,8 +63,8 @@ pub struct PdfCache {
     previews: preview::StagedPreviews,
     publishers: Arc<external::Publishers>,
     recent: Arc<recent::RecentPdfs>,
-    pub(crate) europe: Arc<crate::openalex::EuropeAccess>,
-    pub(crate) repositories: Arc<crate::openalex::RepositoryAccess>,
+    pub(crate) europe: Arc<crate::provider_access::europe::EuropeAccess>,
+    pub(crate) repositories: Arc<crate::provider_access::repository::Access>,
 }
 
 impl PdfCache {

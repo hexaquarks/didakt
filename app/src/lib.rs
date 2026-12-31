@@ -19,6 +19,7 @@ pub mod paper_source;
 pub mod pdf;
 pub mod projects;
 mod provider;
+mod provider_access;
 mod scrollbar;
 mod search;
 pub mod taxonomy;

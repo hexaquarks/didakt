@@ -36,11 +36,7 @@ pub(crate) struct PdfRevision(CachedPdfRevision);
 
 impl PdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        #[cfg(windows)]
-        return Self::from_file(&crate::pdf::open_pdf_file(path)?);
-
-        #[cfg(not(windows))]
-        CachedPdfRevision::from_metadata(&crate::pdf::regular_file_metadata(path)?).map(Self)
+        CachedPdfRevision::read_regular(path).map(Self)
     }
 
     fn from_file(file: &fs::File) -> io::Result<Self> {

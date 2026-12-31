@@ -1,4 +1,3 @@
-mod access;
 mod elife;
 mod hal;
 mod osti;
@@ -6,9 +5,7 @@ mod psyarxiv;
 mod usgs;
 mod world_bank;
 
-pub(crate) use access::Access;
-
-use std::{cell::OnceCell, io, num::NonZeroU32};
+use std::{cell::OnceCell, num::NonZeroU32};
 
 use reqwest::Url;
 use time::{Date, format_description::well_known::Iso8601};
@@ -17,12 +14,13 @@ use super::{DiscoveryError, Page, Shared, Work, works};
 use crate::{
     catalog::{Catalog, RepositoryScope},
     paper::{Paper, PaperId},
-    pdf::PdfCache,
     provider::{Feed, Repository, Route},
+    provider_access::{
+        psyarxiv as preprint,
+        repository::{INVALID, Response, fetch_metadata},
+    },
     search::Query,
 };
-
-const INVALID: &str = "Could not read repository results.";
 
 pub(super) struct Deposit {
     pub paper: Paper,
@@ -265,90 +263,6 @@ fn date(day: &str) -> Result<Date, time::error::Parse> {
     Date::parse(day, &Iso8601::DEFAULT)
 }
 
-pub(super) struct Response {
-    pub bytes: Vec<u8>,
-    pub total: Option<usize>,
-}
-
-async fn fetch_metadata(
-    cache: &PdfCache,
-    http: &reqwest::Client,
-    repo: Repository,
-    url: Url,
-) -> Result<Option<Response>, DiscoveryError> {
-    let gate = cache.repositories.gate(repo);
-    let _permit = gate.reserve(repo).await?;
-    let mut request = http.get(url);
-    if repo == Repository::Osti {
-        request = request.header(reqwest::header::ACCEPT, "application/json");
-    }
-    let mut response = request
-        .send()
-        .await
-        .map_err(|error| DiscoveryError::transport(&error, super::UNAVAILABLE.into()))?;
-
-    gate.observe(response.status(), response.headers());
-    gate.available(repo)?;
-    let status = response.status();
-    if matches!(status.as_u16(), 404 | 410) {
-        return Ok(None);
-    }
-    if !status.is_success() {
-        return Err(DiscoveryError::http(
-            status,
-            format!("{} returned HTTP {status}.", repo.name()),
-        ));
-    }
-
-    // OSTI reports the total only in a header.
-    let total = response
-        .headers()
-        .get("x-total-count")
-        .and_then(|value| value.to_str().ok()?.parse().ok());
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| INVALID)? {
-        if chunk.len() > super::MAX_RESPONSE_BYTES - bytes.len() {
-            return Err("Repository response exceeds the size limit.".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(Some(Response { bytes, total }))
-}
-
-impl PdfCache {
-    // Repairing a missing file must respect the same withdrawal checks as discovery.
-    pub(super) async fn restore_repository(
-        &self,
-        work: &str,
-        version: Option<NonZeroU32>,
-        source: &str,
-    ) -> io::Result<tempfile::NamedTempFile> {
-        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Invalid repository edition");
-        let (repo, native) = Repository::identify(work).ok_or_else(invalid)?;
-
-        if repo == Repository::PsyArxiv {
-            let url = Url::parse(source)
-                .ok()
-                .filter(|url| repo.permits_file(native, version, url))
-                .ok_or_else(invalid)?;
-            let version = version.ok_or_else(invalid)?;
-            let details = psyarxiv::version_url(native, version);
-            let response = fetch_metadata(self, &super::index_client()?, repo, details)
-                .await
-                .map_err(|error| self.repositories.gate(repo).download_error(error))?;
-            if !response.is_some_and(|body| psyarxiv::available(&body.bytes, native, version, &url))
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "This PsyArXiv version is unavailable.",
-                ));
-            }
-        }
-
-        self.stage_repository(work, version, source).await
-    }
-}
-
 impl Shared {
     async fn repository_bytes(
         &self,
@@ -368,7 +282,7 @@ impl Shared {
         }
 
         #[cfg(not(test))]
-        fetch_metadata(&self.cache, &self.http, repo, url).await
+        fetch_metadata(&self.cache.repositories, &self.http, repo, url).await
     }
 
     pub(super) async fn repository_page(&self, key: &Url) -> Result<Page, DiscoveryError> {
@@ -431,10 +345,10 @@ impl Shared {
 
         if repo == Repository::PsyArxiv {
             let version = deposit.version.ok_or(INVALID)?;
-            let details = psyarxiv::version_url(native, version);
+            let details = preprint::version_url(native, version);
             let result = self.repository_bytes(repo, details).await?;
             if !result
-                .is_some_and(|response| psyarxiv::available(&response.bytes, native, version, url))
+                .is_some_and(|response| preprint::available(&response.bytes, native, version, url))
             {
                 return Ok(None);
             }

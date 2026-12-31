@@ -2,17 +2,15 @@ mod citations;
 pub(crate) use citations::PAGE_SIZE as CITATION_PAGE_SIZE;
 mod doaj;
 mod europe;
-pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
 mod quota;
 mod repository;
-pub(crate) use repository::Access as RepositoryAccess;
 mod works;
 
 pub use inbox::{ArrivalBatch, ArrivalCompletion, ArrivalRequest};
 pub(crate) use inbox::{LOAD_LIMIT, RECENT_DAYS};
 pub use quota::OpenAlexQuota;
-pub(crate) use quota::retry_after;
+
 use quota::{FILTER_COST, Quota, SEARCH_COST};
 
 use std::{
@@ -25,15 +23,18 @@ use futures_util::{
     stream::{FuturesUnordered, StreamExt},
 };
 use lru::LruCache;
-use reqwest::{StatusCode, Url, redirect::Policy, retry};
+use reqwest::{StatusCode, Url};
 use tokio::{
     sync::{Mutex, watch},
     time::Instant,
 };
 
+#[cfg(test)]
+use crate::provider_access::{API_TIMEOUT, repository::Response};
 use crate::{
     paper::{Paper, PaperId},
     pdf::PdfCache,
+    provider_access::{MAX_RESPONSE_BYTES, UNAVAILABLE, index_client, retry_after},
     search::{Completion, DiscoveryError, FeedResults, Query, Request},
 };
 use works::{PAGE_SIZE, Page, Work};
@@ -42,13 +43,10 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 const MAX_METADATA_PAGES: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_PARALLEL_PDFS: usize = 4;
 const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
-const API_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_EDITIONS: NonZeroUsize = NonZeroUsize::new(MAX_METADATA_PAGES.get() * PAGE_SIZE).unwrap();
-const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EXTRA_ATTEMPTS: usize = 3;
 const SEARCH_LIMIT: usize = 10_000;
 const RATE_LIMIT: &str = "Search limit reached. Try again later.";
-const UNAVAILABLE: &str = "Could not reach the paper index.";
 
 pub(crate) struct Client {
     pub(crate) citations: citations::Channel,
@@ -57,16 +55,6 @@ pub(crate) struct Client {
     quota: Quota,
     updates: watch::Sender<Option<Request>>,
     completions: mpsc::Receiver<Completion>,
-}
-
-fn index_client() -> io::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(concat!("Didakt/", env!("CARGO_PKG_VERSION")))
-        .redirect(Policy::none())
-        .retry(retry::never())
-        .timeout(API_TIMEOUT)
-        .build()
-        .map_err(io::Error::other)
 }
 
 impl Client {
@@ -175,7 +163,7 @@ struct Shared {
     europe: europe::Archive,
     doaj: Mutex<doaj::Access>,
     #[cfg(test)]
-    repository_responses: RefCell<std::collections::VecDeque<(Url, repository::Response)>>,
+    repository_responses: RefCell<std::collections::VecDeque<(Url, Response)>>,
     #[cfg(test)]
     page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
     #[cfg(test)]

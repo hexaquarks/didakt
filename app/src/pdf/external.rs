@@ -237,7 +237,7 @@ fn check_response(
     }
 
     if let Some(host) = publisher {
-        let delay = crate::openalex::retry_after(headers);
+        let delay = crate::provider_access::retry_after(headers);
         if matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
             host.restrict(delay);
             if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -296,7 +296,7 @@ async fn fetch(
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                ArchiveRestriction(crate::openalex::retry_after(response.headers())),
+                ArchiveRestriction(crate::provider_access::retry_after(response.headers())),
             ));
         }
 

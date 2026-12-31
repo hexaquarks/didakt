@@ -9,8 +9,8 @@ use std::{
 
 use serde::Deserialize;
 
-use super::PdfDocument;
-use crate::{library::ReadingPosition, page_graphics::PdfRevision};
+use super::{CachedPdfRevision, PdfDocument};
+use crate::library::ReadingPosition;
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -44,7 +44,7 @@ pub(crate) struct Section {
 pub(crate) fn load(document: &PdfDocument) -> io::Result<Receiver<io::Result<Vec<Section>>>> {
     let path = document.path().to_owned();
     let pages = document.page_count();
-    let revision = PdfRevision::read(&path)?;
+    let revision = CachedPdfRevision::read_regular(&path)?;
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()
         .name("pdf-outline".into())
@@ -55,7 +55,7 @@ pub(crate) fn load(document: &PdfDocument) -> io::Result<Receiver<io::Result<Vec
     Ok(receiver)
 }
 
-fn read(path: &Path, pages: usize, revision: PdfRevision) -> io::Result<Vec<Section>> {
+fn read(path: &Path, pages: usize, revision: CachedPdfRevision) -> io::Result<Vec<Section>> {
     let mut script = tempfile::NamedTempFile::new()?;
     script.write_all(include_bytes!("outline.js"))?;
 
@@ -72,7 +72,7 @@ fn read(path: &Path, pages: usize, revision: PdfRevision) -> io::Result<Vec<Sect
         tokio::time::timeout(LOAD_TIMEOUT, command.output()).await?
     })?;
 
-    if !output.status.success() || PdfRevision::read(path)? != revision {
+    if !output.status.success() || CachedPdfRevision::read_regular(path)? != revision {
         return Err(io::Error::other("Could not read PDF outline"));
     }
 
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn outline_keeps_offsets_and_rejects_stale_document_revisions() {
         let path = Path::new("app/tests/fixtures/outline.pdf");
-        let revision = PdfRevision::read(path).unwrap();
+        let revision = CachedPdfRevision::read_regular(path).unwrap();
         let sections = read(path, 3, revision).unwrap();
         assert_eq!(sections[1].parent, Some(0));
         let target = sections[1].destination.unwrap();
@@ -114,7 +114,9 @@ mod tests {
         assert_eq!(target.left, 0.18);
         assert!(sections.last().unwrap().destination.is_none());
 
-        let old = PdfRevision::read(Path::new("app/tests/fixtures/physical-pages.pdf")).unwrap();
+        let old =
+            CachedPdfRevision::read_regular(Path::new("app/tests/fixtures/physical-pages.pdf"))
+                .unwrap();
         assert!(read(path, 3, old).is_err());
     }
 }

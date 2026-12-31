@@ -1,23 +1,15 @@
 use std::{
     cell::RefCell,
     num::{NonZeroU32, NonZeroUsize},
-    sync::{
-        Mutex as PauseLock,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
 };
 
 use lru::LruCache;
 use reqwest::Url;
 use serde::Deserialize;
 use time::Date;
-use tokio::{
-    sync::{Mutex, Semaphore, SemaphorePermit},
-    time::Instant,
-};
 
 use super::{DiscoveryError, Page, Shared, Work, works};
+pub(super) use crate::provider_access::europe::{ARCHIVE, MAX_TRANSFERS, SEARCH};
 use crate::{
     catalog::Catalog,
     paper::{Paper, PaperId, Publication},
@@ -25,17 +17,9 @@ use crate::{
     search::Query,
 };
 
-pub(super) const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
-const ARCHIVE: &str = "https://pmc-oa-opendata.s3.amazonaws.com/";
-// Local pacing limits. Search and article storage are separate services.
-const SEARCH_INTERVAL: Duration = Duration::from_secs(3);
-const ARCHIVE_INTERVAL: Duration = Duration::from_millis(100);
-pub(super) const MAX_TRANSFERS: usize = 2;
-const PAUSE: Duration = Duration::from_secs(900);
 const MAX_CURSORS: NonZeroUsize = NonZeroUsize::new(512).unwrap();
 // Rebuild in bounded steps after restart. Retain each step for the next Load more.
 const MAX_RESUME_PAGES: usize = 5;
-const PAUSED: &str = "Europe PMC access paused. Try again later.";
 const INVALID: &str = "Could not read Europe PMC results.";
 
 pub(super) fn url(query: &Query) -> Option<Url> {
@@ -256,142 +240,6 @@ impl Default for Archive {
             responses: Default::default(),
             cursors: RefCell::new(LruCache::new(MAX_CURSORS)),
         }
-    }
-}
-
-// Shared across the discovery runtime and the reader and thumbnail threads.
-#[derive(Debug)]
-pub(crate) struct EuropeAccess {
-    enabled: AtomicBool,
-    next_search: Mutex<Instant>,
-    next_archive: Mutex<Instant>,
-    transfers: Semaphore,
-    paused: PauseLock<Option<Instant>>,
-}
-
-impl Default for EuropeAccess {
-    fn default() -> Self {
-        Self {
-            enabled: AtomicBool::new(true),
-            next_search: Mutex::new(Instant::now()),
-            next_archive: Mutex::new(Instant::now()),
-            transfers: Semaphore::new(MAX_TRANSFERS),
-            paused: PauseLock::default(),
-        }
-    }
-}
-
-impl EuropeAccess {
-    pub(crate) fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
-    }
-
-    pub(super) fn available(&self) -> Result<(), DiscoveryError> {
-        if !self.enabled.load(Ordering::Acquire) {
-            return Err("Europe PMC is disabled.".into());
-        }
-
-        if self
-            .paused
-            .lock()
-            .unwrap()
-            .is_some_and(|until| until > Instant::now())
-        {
-            return Err(PAUSED.into());
-        }
-        Ok(())
-    }
-
-    fn pause(&self, retry: Option<Duration>) -> DiscoveryError {
-        let now = Instant::now();
-        let delay = retry.unwrap_or(PAUSE).max(PAUSE);
-        let until = now.checked_add(delay).unwrap_or(now + PAUSE);
-        let mut paused = self.paused.lock().unwrap();
-        *paused = Some(paused.map_or(until, |existing| existing.max(until)));
-
-        PAUSED.into()
-    }
-
-    async fn reserve(&self, url: &str) -> Result<SemaphorePermit<'_>, DiscoveryError> {
-        let (schedule, interval) = if url.starts_with(ARCHIVE) {
-            (&self.next_archive, ARCHIVE_INTERVAL)
-        } else {
-            (&self.next_search, SEARCH_INTERVAL)
-        };
-
-        // Wait for the host before claiming a shared transfer slot. A queued
-        // search must not delay downloads for the current results.
-        self.available()?;
-        let mut next = schedule.lock().await;
-        tokio::time::sleep_until(*next).await;
-        let permit = self
-            .transfers
-            .acquire()
-            .await
-            .expect("open Europe PMC queue");
-        self.available()?;
-        *next = Instant::now() + interval;
-
-        Ok(permit)
-    }
-}
-
-impl crate::pdf::PdfCache {
-    pub(crate) async fn stage_edition(
-        &self,
-        id: &PaperId,
-        url: &str,
-    ) -> std::io::Result<tempfile::NamedTempFile> {
-        if let PaperId::Repository {
-            repository_id,
-            version,
-            ..
-        } = id
-        {
-            return self.restore_repository(repository_id, *version, url).await;
-        }
-
-        if matches!(id, PaperId::EuropePmc { .. }) {
-            if id.archive_url().as_deref() != Some(url) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "Wrong PMC article edition",
-                ));
-            }
-
-            return self.stage_article(url).await.map_err(|error| {
-                // The archive gate rejects either a disabled source or a temporary pause.
-                let kind = if self.europe.enabled.load(Ordering::Acquire) {
-                    std::io::ErrorKind::WouldBlock
-                } else {
-                    std::io::ErrorKind::PermissionDenied
-                };
-                std::io::Error::new(kind, error.into_message())
-            })?;
-        }
-
-        if matches!(id, PaperId::Doaj { .. }) {
-            return self.stage_publisher(url).await;
-        }
-        self.stage_external(url).await
-    }
-
-    async fn stage_article(
-        &self,
-        url: &str,
-    ) -> Result<std::io::Result<tempfile::NamedTempFile>, DiscoveryError> {
-        let reservation = self.europe.reserve(url).await?;
-        let transfer = self.stage_reserved_article(url).await;
-        if let Err(error) = &transfer
-            && let Some(restriction) = error
-                .get_ref()
-                .and_then(|cause| cause.downcast_ref::<crate::pdf::ArchiveRestriction>())
-        {
-            return Err(self.europe.pause(restriction.0));
-        }
-        drop(reservation);
-
-        Ok(transfer)
     }
 }
 
@@ -689,7 +537,7 @@ mod tests {
     use super::*;
     use crate::discovery::{PublicationWindow, Sources};
     use serde_json::json;
-    use std::collections::HashMap;
+    use std::{collections::HashMap, sync::atomic::AtomicBool};
 
     #[test]
     fn medline_counts_survive_linking_to_the_exact_archive_record() {
@@ -1074,41 +922,5 @@ mod tests {
             assert_eq!(result.unwrap_err(), pause);
             assert_eq!(retries.get(), 0);
         });
-    }
-
-    #[test]
-    fn archive_transfers_overlap_without_consuming_the_search_interval() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-
-        runtime.block_on(async {
-            let access = EuropeAccess::default();
-            drop(access.reserve(SEARCH).await.unwrap());
-            let next_search = *access.next_search.lock().await;
-
-            let first = access.reserve(ARCHIVE).await.unwrap();
-            let next_archive = *access.next_archive.lock().await;
-            let second = access.reserve(ARCHIVE).await.unwrap();
-            assert!(Instant::now() >= next_archive);
-            assert_eq!(access.transfers.available_permits(), 0);
-
-            drop((first, second));
-            drop(access.reserve(ARCHIVE).await.unwrap());
-            assert_eq!(*access.next_search.lock().await, next_search);
-            assert!(Instant::now() < next_search);
-        });
-    }
-
-    #[test]
-    fn restrictions_stop_queued_work_until_retry_after() {
-        let archive = EuropeAccess::default();
-        archive.pause(Some(Duration::from_secs(3600)));
-        archive.pause(None);
-        assert!(archive.available().is_err());
-        assert!(archive.paused.lock().unwrap().unwrap() > Instant::now() + PAUSE);
-        *archive.paused.lock().unwrap() = Some(Instant::now());
-        assert!(archive.available().is_ok());
     }
 }
