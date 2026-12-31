@@ -23,4 +23,12 @@ pub mod taxonomy;
 pub mod terminal_input;
 pub mod theme;
 
+#[cfg_attr(
+    didakt_architecture,
+    expect(clippy::disallowed_types, reason = "Workspace owns the UI")
+)]
 pub mod workspace;
+
+#[cfg(didakt_architecture)]
+#[path = "../../tools/architecture/probes.rs"]
+mod architecture_probes;

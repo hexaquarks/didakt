@@ -49,6 +49,9 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --locked --all-targets
 
+      - name: Check workspace and terminal ownership
+        run: sh tools/architecture/terminal.sh
+
   test:
     name: test (default)
     runs-on: macos-15
@@ -67,7 +70,7 @@ jobs:
       - name: Install PDF tools
         run: brew install mupdf-tools
 
-      - name: Run tests
+      - name: Run tests including module dependency checks
         run: cargo test --locked --all-targets
 
   coverage:
