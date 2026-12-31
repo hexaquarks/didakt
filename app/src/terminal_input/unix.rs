@@ -315,6 +315,43 @@ mod tests {
     use crossterm::event::{KeyCode, MouseEventKind};
 
     #[test]
+    fn a_false_paste_prefix_after_cancel_replays_literal_keys_and_unicode() {
+        let mut parser = Parser::default();
+        parser.advance(b"\x1b", false);
+        parser.paste_guard.discard_pending(&parser.buffer);
+        parser.advance(b"[20", false);
+        parser.advance("é".as_bytes(), false);
+
+        let expected = [
+            KeyCode::Esc,
+            KeyCode::Char('['),
+            KeyCode::Char('2'),
+            KeyCode::Char('0'),
+            KeyCode::Char('é'),
+        ]
+        .map(|code| InternalEvent::Event(Event::Key(code.into())));
+        assert_eq!(parser.internal_events, expected);
+    }
+
+    #[test]
+    fn a_temporary_gap_in_input_is_not_a_disconnect() {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let (writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut input = Input::from_tty(File::from(OwnedFd::from(reader))).unwrap();
+
+        input.tty_ready = true;
+        assert!(!input.wait(Some(Duration::ZERO)).unwrap());
+        assert!(!input.tty_ready);
+
+        drop(writer);
+        let error = input.wait(Some(Duration::from_secs(1))).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
     fn cancel_reaches_the_application_before_the_next_buffered_paste_fragment() {
         use std::io::Write;
         use std::os::fd::OwnedFd;
