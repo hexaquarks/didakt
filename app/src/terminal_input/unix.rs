@@ -48,6 +48,7 @@ struct Input {
     signals: Signals,
     poll: Poll,
     ready: Events,
+    tty_ready: bool,
     parser: Parser,
     events: VecDeque<Event>,
 }
@@ -60,6 +61,10 @@ impl Input {
             File::options().read(true).write(true).open("/dev/tty")?
         };
 
+        Self::from_tty(tty)
+    }
+
+    fn from_tty(tty: File) -> io::Result<Self> {
         let poll = Poll::new()?;
         let mut signals = Signals::new([signal_hook::consts::SIGWINCH])?;
         poll.registry()
@@ -72,6 +77,7 @@ impl Input {
             signals,
             poll,
             ready: Events::with_capacity(2),
+            tty_ready: false,
             parser: Parser::default(),
             events: VecDeque::new(),
         })
@@ -80,29 +86,29 @@ impl Input {
     fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
         let start = Instant::now();
         while self.events.is_empty() {
-            let remaining = timeout.map(|limit| limit.saturating_sub(start.elapsed()));
-            if let Err(error) = self.poll.poll(&mut self.ready, remaining) {
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error);
-            }
-
-            if self.ready.is_empty() && timeout.is_some() {
-                return Ok(false);
-            }
-
-            for event in &self.ready {
-                match event.token() {
-                    TTY => self
-                        .parser
-                        .read_available(&mut self.tty, &mut self.events)?,
-                    RESIZE if self.signals.pending().next().is_some() => {
-                        let (width, height) = crossterm::terminal::size()?;
-                        self.events.push_back(Event::Resize(width, height));
+            if !self.tty_ready {
+                let remaining = timeout.map(|limit| limit.saturating_sub(start.elapsed()));
+                if let Err(error) = self.poll.poll(&mut self.ready, remaining) {
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
                     }
-                    _ => {}
+                    return Err(error);
                 }
+
+                for event in &self.ready {
+                    match event.token() {
+                        TTY => self.tty_ready = true,
+                        RESIZE if self.signals.pending().next().is_some() => {
+                            let (width, height) = crossterm::terminal::size()?;
+                            self.events.push_back(Event::Resize(width, height));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            if self.tty_ready {
+                self.read_chunk()?;
             }
 
             if timeout.is_some_and(|limit| start.elapsed() >= limit) {
@@ -111,6 +117,38 @@ impl Input {
         }
         Ok(!self.events.is_empty())
     }
+
+    fn read_chunk(&mut self) -> io::Result<()> {
+        let mut bytes = [0; TTY_BUFFER_SIZE];
+        let count = match self.tty.read(&mut bytes) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                self.tty_ready = false;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+
+        let input = &bytes[..count];
+        self.parser
+            .advance(input, read_continues(&self.tty, input, bytes.len()));
+        self.parser
+            .paste_guard
+            .finish_read(&self.parser.buffer, &self.tty);
+
+        for event in self.parser.internal_events.drain(..) {
+            if let InternalEvent::Event(event) = event {
+                self.events.push_back(event);
+            }
+        }
+
+        // Deliver Cancel before parsing another chunk so the old field can claim a split paste.
+        // Mio may not send a second readiness notification for bytes already in the terminal.
+        self.tty_ready = rustix::io::ioctl_fionread(&self.tty)? > 0;
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -118,36 +156,6 @@ struct Parser {
     paste_guard: PasteGuard,
     buffer: Vec<u8>,
     internal_events: VecDeque<InternalEvent>,
-}
-
-impl Parser {
-    fn read_available(&mut self, tty: &mut File, events: &mut VecDeque<Event>) -> io::Result<()> {
-        let mut bytes = [0; TTY_BUFFER_SIZE];
-        loop {
-            let count = match tty.read(&mut bytes) {
-                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(count) => count,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) => return Err(error),
-            };
-
-            let input = &bytes[..count];
-            self.advance(input, read_continues(tty, input, bytes.len()));
-            self.paste_guard.finish_read(&self.buffer, tty);
-            for event in self.internal_events.drain(..) {
-                if let InternalEvent::Event(event) = event {
-                    events.push_back(event);
-                }
-            }
-
-            // Mio is edge-triggered. Drain queued bytes without blocking on a partial frame.
-            if rustix::io::ioctl_fionread(&*tty)? == 0 {
-                break;
-            }
-        }
-        Ok(())
-    }
 }
 
 // Didakt patch for Crossterm 0.29.0. A macOS raw PTY can fill up two
@@ -305,6 +313,44 @@ impl Parser {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, MouseEventKind};
+
+    #[test]
+    fn cancel_reaches_the_application_before_the_next_buffered_paste_fragment() {
+        use std::io::Write;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut input = Input::from_tty(File::from(OwnedFd::from(reader))).unwrap();
+
+        // End the first read with Cancel and the Escape byte of a paste opener.
+        let mut packet = vec![b'a'; TTY_BUFFER_SIZE - 2];
+        packet.extend_from_slice(b"\x1b\x1b[200~example\x1b[201~typed");
+        writer.write_all(&packet).unwrap();
+
+        assert!(input.wait(Some(Duration::from_secs(1))).unwrap());
+        for _ in 0..TTY_BUFFER_SIZE - 2 {
+            assert_eq!(
+                input.events.pop_front(),
+                Some(Event::Key(KeyCode::Char('a').into()))
+            );
+        }
+        assert_eq!(
+            input.events.pop_front(),
+            Some(Event::Key(KeyCode::Esc.into()))
+        );
+        assert!(input.events.is_empty());
+
+        let parser = &mut input.parser;
+        parser.paste_guard.discard_pending(&parser.buffer);
+        assert!(input.wait(Some(Duration::ZERO)).unwrap());
+        let expected: Vec<_> = "typed"
+            .chars()
+            .map(|ch| Event::Key(KeyCode::Char(ch).into()))
+            .collect();
+        assert_eq!(input.events, expected);
+    }
 
     #[test]
     fn leaving_a_sensitive_field_discards_every_split_of_a_paste() {
