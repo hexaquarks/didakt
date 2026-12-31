@@ -444,7 +444,6 @@
 
 <style>
     :global(html:has(.docs-guide)) {
-        --paper: #121518;
         --page: #1d2228;
         --rule: #2c3239;
         --ink: #f0f4f7;
@@ -469,7 +468,6 @@
         padding: 0;
         grid-template-columns: var(--rail) minmax(0, 1fr);
         gap: 0;
-        background: linear-gradient(to right, #0f1215 var(--rail), var(--paper) var(--rail));
     }
 
     :global(.guide.docs-guide > nav) {
@@ -632,7 +630,6 @@
     @media (max-width: 760px) {
         :global(.guide.wrap.docs-guide) {
             display: block;
-            background: var(--paper);
         }
 
         :global(.guide.docs-guide > nav) {
@@ -640,7 +637,6 @@
             padding: 16px var(--edge);
             margin: 0;
             max-height: none;
-            background: #0f1215;
             border-bottom: 1px solid var(--rule);
             font-size: 14px;
         }
