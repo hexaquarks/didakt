@@ -37,8 +37,7 @@ published archive and stops on a different or yanked archive. Investigate any mi
 
 Only after publication, confirm the workflow’s clean `cargo install didakt` succeeds and the installed
 `didakt --version` matches the tag. Remove the temporary install directory after verification.
-After the first verified install, make `cargo install didakt` the primary Cargo command in README.md,
-the website’s shared installer and guide, and the copy tests. Retain the tagged Git option.
+Check that the README, homepage and installation guide all use `cargo install didakt`.
 
 Run the native pixel smoke from the same checkout on macOS. It needs Python 3.11+, MuPDF tools, FFmpeg, the Xcode command-line tools, cached Cargo dependencies, Ghostty resources and the Ghostty 1.3.1 macOS SDK slice containing `Headers` and `libghostty.a`. Set `ghostty_kit` to that slice and `evidence_dir` to a path the runner can create. See `--help` for a resources override or pinned binaries with SHA-256 digests.
 

@@ -64,10 +64,8 @@ brew install hexaquarks/tap/didakt
 **Cargo** (included with [Rust](https://rustup.rs/))
 
 ```sh
-cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
+cargo install didakt
 ```
-
-After the first crates.io release, you can also install the latest stable version with `cargo install didakt`.
 
 Run `didakt` after installation.
 
