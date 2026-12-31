@@ -152,16 +152,18 @@
                     </button>
                 {/each}
             </div>
-            {#if method === 'Download'}
-                <a class="button" href={download} target="_blank" rel="noreferrer">
-                    Download
-                    <ExternalLink size={16} />
-                </a>
-            {:else}
-                {#key method}
-                    <Command command={method === 'Homebrew' ? brew : cargo} />
-                {/key}
-            {/if}
+            <div class="install-content">
+                {#if method === 'Download'}
+                    <a class="button" href={download} target="_blank" rel="noreferrer">
+                        Download
+                        <ExternalLink size={16} />
+                    </a>
+                {:else}
+                    {#key method}
+                        <Command command={method === 'Homebrew' ? brew : cargo} />
+                    {/key}
+                {/if}
+            </div>
             <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
         </div>
     </section>
@@ -464,22 +466,37 @@
     }
 
     .methods {
+        position: relative;
         min-width: 0;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: var(--page);
     }
 
     .choices {
         display: flex;
-        gap: clamp(12px, 2vw, 26px);
-        margin-bottom: 16px;
         border-bottom: 1px solid var(--rule);
+        border-radius: 7px 7px 0 0;
+        background: var(--paper);
     }
 
     .choices button {
-        min-height: 42px;
+        min-height: 44px;
+        padding-inline: clamp(10px, 2vw, 20px);
+        margin-bottom: -1px;
+        border-top: 2px solid transparent;
+        border-right: 1px solid var(--rule);
+        border-bottom: 1px solid var(--rule);
         font-size: clamp(13px, 3.5vw, 15px);
         color: var(--secondary);
-        border-bottom: 2px solid transparent;
-        margin-bottom: -1px;
+    }
+
+    .choices button:first-child {
+        border-top-left-radius: 7px;
+    }
+
+    .choices button:focus-visible {
+        outline-offset: -4px;
     }
 
     .choices button:hover {
@@ -487,15 +504,52 @@
     }
 
     .choices button[aria-pressed='true'] {
-        border-color: var(--accent);
+        border-top-color: var(--accent);
+        border-bottom-color: var(--page);
+        background: var(--page);
         color: var(--accent);
+    }
+
+    .install-content {
+        display: grid;
+        align-items: center;
+        min-height: 68px;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .install-content :global(.command) {
+        border: 0;
+    }
+
+    .install-content :global(.copy) {
+        position: static;
+    }
+
+    /* Keep copy feedback clear of every control in the panel. */
+    .install-content :global(.copy [role='status']) {
+        right: 6px;
+        bottom: calc(100% + 4px);
+        pointer-events: none;
+    }
+
+    .install-content .button {
+        justify-self: start;
+        min-height: 44px;
+        margin-inline: 12px;
     }
 
     .methods .text-link {
         display: flex;
         width: fit-content;
+        min-height: 44px;
+        margin-inline: auto 16px;
         font-size: 14px;
-        margin-top: 16px;
+        color: var(--secondary);
+    }
+
+    .methods .text-link:hover {
+        color: var(--accent);
     }
 
     .experiment p {
@@ -622,6 +676,15 @@
     }
 
     @media (max-width: 560px) {
+        .choices button {
+            flex: 1;
+        }
+
+        .choices button:last-child {
+            border-right: 0;
+            border-top-right-radius: 7px;
+        }
+
         .tools span {
             display: none;
         }
