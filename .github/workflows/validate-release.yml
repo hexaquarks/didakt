@@ -13,9 +13,10 @@ permissions:
 jobs:
   validate:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: 2
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
       RUST_TEST_THREADS: 1
 
     steps:
@@ -34,7 +35,14 @@ jobs:
         run: |
           # cargo-dist generates the shell scripts in the release workflow.
           actionlint -shellcheck= .github/workflows/release.yml
-          actionlint .github/workflows/validate-release.yml
+          actionlint .github/workflows/validate-release.yml .github/workflows/publish-crate.yml
+
+      - name: Check the release tag against Cargo.toml
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "didakt").version')
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -48,4 +56,14 @@ jobs:
       - name: Verify the locked source installation
         run: |
           cargo install --locked --path . --root "$RUNNER_TEMP/install"
-          test -x "$RUNNER_TEMP/install/bin/didakt"
+          test "$("$RUNNER_TEMP/install/bin/didakt" --version)" = "didakt $VERSION"
+
+      - name: Verify the crates.io archive and default dependency resolution
+        run: |
+          cargo publish --locked --dry-run
+          cargo package --locked --no-verify
+          archive="$PWD/target/package/didakt-$VERSION.crate"
+          cd "$RUNNER_TEMP"
+          tar -xzf "$archive"
+          cargo install --path "didakt-$VERSION" --root "$RUNNER_TEMP/unlocked"
+          test "$("$RUNNER_TEMP/unlocked/bin/didakt" --version)" = "didakt $VERSION"

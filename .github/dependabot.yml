@@ -9,7 +9,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     ignore:
-      # The manifest version must match our local patch in app/vendor/crossterm.
+      # Review Unix input parsing against the matching Crossterm release.
       - dependency-name: crossterm
         update-types:
           - version-update:semver-major

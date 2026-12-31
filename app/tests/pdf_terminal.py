@@ -144,9 +144,6 @@ crossterm = "=0.29.0"
 ratatui = {{ version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }}
 signal-hook = {{ version = "0.3", default-features = false }}
 zeroize = "1"
-
-[patch.crates-io]
-crossterm = {{ path = {json.dumps(str(source_root / "app/vendor/crossterm"))} }}
 """
     if dev:
         # This generated package is its own workspace. Match Didakt's dev

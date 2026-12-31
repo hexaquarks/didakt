@@ -14,6 +14,7 @@ use crossterm::{
     execute,
     style::Colored,
 };
+use didakt::terminal_input;
 use didakt::{
     arxiv::{CoverageCompletion, CoverageResult},
     discovery::{ArrivalCompletion, Client},
@@ -166,7 +167,7 @@ fn run_events(
         provider_paste_active = accepts_provider_paste;
 
         if provider_paste_ended || discard_buffered_paste {
-            use crossterm::event::{discard_pending_paste, poll};
+            use terminal_input::{discard_pending_paste, poll};
 
             let queued = pending_event.is_some();
             discard_buffered_paste = poll_buffered_paste(queued, poll, discard_pending_paste)?;
@@ -215,7 +216,7 @@ fn run_events(
                 continue;
             }
 
-            if pending_event.is_none() && !event::poll(poll_interval)? {
+            if pending_event.is_none() && !terminal_input::poll(poll_interval)? {
                 continue;
             }
         }
@@ -296,7 +297,7 @@ fn poll_buffered_paste(
 fn read_input(pending: &mut Option<Event>, dragging_pdf_text: bool) -> io::Result<Event> {
     let input = match pending.take() {
         Some(input) => input,
-        None => event::read()?,
+        None => terminal_input::read()?,
     };
     let Event::Mouse(mouse) = input else {
         return Ok(input);
@@ -336,8 +337,8 @@ fn latest_motion(
 }
 
 fn ready_event() -> io::Result<Option<Event>> {
-    if event::poll(Duration::ZERO)? {
-        return event::read().map(Some);
+    if terminal_input::poll(Duration::ZERO)? {
+        return terminal_input::read().map(Some);
     }
 
     Ok(None)
@@ -435,7 +436,7 @@ impl WheelSpeed {
 
         // Crossterm has no arrival timestamps. Draining queued reports quickly says
         // nothing about swipe speed, so only time individually delivered ticks.
-        if !event::poll(Duration::ZERO)? {
+        if !terminal_input::poll(Duration::ZERO)? {
             // Each reader report moves one step, whether delivered alone or in a burst.
             if reader_burst {
                 *self = Self::default();
@@ -454,7 +455,7 @@ impl WheelSpeed {
                 break;
             }
 
-            let next = match event::read()? {
+            let next = match terminal_input::read()? {
                 Event::Mouse(next) if shares_wheel_frame(next) => next,
                 next => {
                     // Refresh hit targets before processing a click, drag or other input.
@@ -474,7 +475,7 @@ impl WheelSpeed {
                 Duration::ZERO
             };
 
-            if !event::poll(wait)? {
+            if !terminal_input::poll(wait)? {
                 break;
             }
         }

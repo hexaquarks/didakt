@@ -9,6 +9,7 @@ pub mod library;
 mod loading;
 mod markdown;
 mod math;
+mod mermaid;
 mod openalex;
 mod page_graphics;
 pub mod paper;
@@ -19,6 +20,7 @@ pub mod pdf;
 pub mod projects;
 mod scrollbar;
 pub mod taxonomy;
+pub mod terminal_input;
 pub mod theme;
 
 #[cfg_attr(
