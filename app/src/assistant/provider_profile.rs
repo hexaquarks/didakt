@@ -24,6 +24,7 @@ pub enum Provider {
     Gemini,
     DeepSeek,
     Copilot,
+    OpenCode,
     Disconnected,
 }
 
@@ -37,6 +38,7 @@ impl Provider {
             Self::DeepSeek => "DeepSeek API",
             Self::Copilot => "GitHub Copilot",
             Self::Ollama => "Ollama (local)",
+            Self::OpenCode => "OpenCode",
             Self::Disconnected => "Not connected",
         }
     }
@@ -172,6 +174,10 @@ impl Profile {
 
         if self.provider == Provider::Ollama {
             return super::ollama::valid_model(&self.model);
+        }
+
+        if self.provider == Provider::OpenCode {
+            return super::opencode::valid_model(&self.model);
         }
 
         !self.model.is_empty()

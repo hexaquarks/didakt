@@ -35,6 +35,17 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
 - Parse NDJSON across arbitrary byte boundaries, including split UTF-8. Bound metadata and stream size.
   Reject errors, truncation and missing completion. Cancel by dropping the request future.
 
+### Local OpenCode service
+
+- Follow `app/src/assistant/opencode.rs`. Paper text goes to the OpenCode service on this device, which
+  sends it to the selected model's provider. Read the address and password from `service.json` in
+  OpenCode's state folder for each operation. Accept only plain HTTP on a loopback host.
+- Use `/api/experimental/generate/text`. It runs without a session, so paper text cannot reach OpenCode's
+  tools or files. Avoid the session endpoints and the `opencode` command.
+- The endpoint takes one prompt string and returns one reply without token counts. Put the schema in the
+  prompt. Cut the reply to its outermost JSON object before the shared parser checks it.
+- Map failures from the HTTP status and the `reason` field. Discard the raw `message`.
+
 ### Hosted Gemini
 
 - Follow `app/src/assistant/provider_api/gemini.rs`. Offer a new key, a saved Keychain key or

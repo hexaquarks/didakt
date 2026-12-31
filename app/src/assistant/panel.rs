@@ -413,7 +413,10 @@ pub(super) fn draw_chat_status(frame: &mut Frame, chat: Rect, model: &str, usage
 
     // Drop the provider prefix before clipping the model version.
     let model = if model.cell_width() > model_area.width {
-        model.strip_prefix("Claude ").unwrap_or(model)
+        model
+            .strip_prefix("Claude ")
+            .or_else(|| model.rsplit('/').next())
+            .unwrap_or(model)
     } else {
         model
     };
@@ -548,6 +551,7 @@ impl PendingReply {
                     Provider::Copilot => "Waiting for GitHub Copilot",
                     Provider::DeepSeek => "Waiting for DeepSeek",
                     Provider::Ollama => "Waiting for Ollama",
+                    Provider::OpenCode => "Waiting for OpenCode",
                     Provider::Disconnected => "Waiting",
                 };
 

@@ -29,6 +29,9 @@ use super::Assistant;
 #[path = "provider_login_deepseek_tests.rs"]
 mod deepseek;
 
+#[path = "provider_login_opencode_tests.rs"]
+mod opencode;
+
 #[cfg(unix)]
 #[path = "provider_persistence_tests.rs"]
 mod persistence;

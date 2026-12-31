@@ -1015,6 +1015,8 @@ fn compact_status_keeps_model_versions_and_shortens_only_when_needed() {
         (12, "Claude Fable 5.2", "  Fable 5.2"),
         (10, "Claude Opus 5.5", "  Opus 5.5"),
         (10, "Claude Haiku 5.5", " Haiku 5.5"),
+        (24, "lab/team/reader-2.5-fast", "lab/team/reader-2.5-fast"),
+        (18, "lab/team/reader-2.5-fast", "  reader-2.5-fast"),
     ] {
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal

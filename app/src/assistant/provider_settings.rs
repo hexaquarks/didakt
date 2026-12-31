@@ -24,6 +24,7 @@ use private_key::PrivateKey;
 pub(super) struct ProviderBackends {
     pub(super) codex: Codex,
     pub(super) api: ApiProviders,
+    pub(super) opencode: Option<PathBuf>,
     pub(super) store: Arc<dyn SecretStore>,
     pub(super) private_home: Option<PathBuf>,
     pub(super) environment: fn(&str) -> Option<String>,
@@ -34,6 +35,7 @@ impl Default for ProviderBackends {
         Self {
             codex: Codex::default(),
             api: ApiProviders::default(),
+            opencode: super::opencode::registration_path(),
             store: Arc::new(Keychain::new(None)),
             private_home: if cfg!(target_os = "linux") {
                 std::env::home_dir()
@@ -85,6 +87,10 @@ impl ProviderBackends {
             Provider::Ollama => {
                 super::ollama::answer(&profile.model, prompt, progress, admit_request).await
             }
+            Provider::OpenCode => {
+                let registration = self.opencode.as_deref();
+                super::opencode::answer(registration, &profile.model, prompt, admit_request).await
+            }
             Provider::Disconnected => Err(AssistantError::ProviderDisconnected),
         }
     }
@@ -112,6 +118,13 @@ impl ProviderBackends {
 
         if profile.provider == Provider::Ollama {
             return super::ollama::discover(|| lock_current_profile(path, &profile)).await;
+        }
+
+        if profile.provider == Provider::OpenCode {
+            return super::opencode::discover(self.opencode.as_deref(), || {
+                lock_current_profile(path, &profile)
+            })
+            .await;
         }
 
         let key = self.request_key(&profile, path).await?;
