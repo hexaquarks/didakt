@@ -71,7 +71,7 @@
     {chapters}
     class="docs-guide"
     title="Getting started"
-    summary="Install Didakt, find a paper and bring its references into your next draft."
+    summary="Set up Didakt, find and read papers, then export citations for your next draft."
 >
     <section id="install">
         <h2>Install Didakt</h2>
@@ -114,8 +114,9 @@
 
         <h3 id="run-from-source">Run from source</h3>
         <p>
-            Use <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
-            <a href="#source">Cargo</a> to run the latest code on <code>main</code>.
+            With <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
+            <a href="#source">Cargo</a> installed, run these commands in order in the same terminal to try the
+            latest code on <code>main</code>.
         </p>
         <Command command="git clone https://github.com/hexaquarks/didakt.git" />
         <Command command="cd didakt" />
