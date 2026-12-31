@@ -110,6 +110,10 @@
         </p>
         <p>Install Didakt {version}, then run <code>didakt</code>.</p>
         <Command command={cargo} />
+        <p>
+            After the first crates.io release, use <code>cargo install didakt</code> to install the latest stable
+            version.
+        </p>
 
         <h3 id="run-from-source">Run from source</h3>
         <p>

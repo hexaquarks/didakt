@@ -227,6 +227,8 @@ test('installation methods switch on the homepage and link to the guide', async 
         'cargo run --locked'
     ]);
 
+    await expect(install).toContainText('After the first crates.io release, use cargo install didakt');
+
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();

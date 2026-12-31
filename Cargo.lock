@@ -423,14 +423,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-mermaid"
-version = "0.172.0"
-source = "git+https://github.com/openai/codex.git?rev=3d86e43b075adeba2193ec5c22ac92f55afd82e6#3d86e43b075adeba2193ec5c22ac92f55afd82e6"
-dependencies = [
- "unicode-width",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -589,6 +581,8 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "crossterm"
 version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b9f2e4c67f833b660cdb0a3523065869fb35570177239812ed4c905aeff87b"
 dependencies = [
  "bitflags",
  "crossterm_winapi",
@@ -746,7 +740,6 @@ name = "didakt"
 version = "0.5.0"
 dependencies = [
  "blake3",
- "codex-mermaid",
  "copilot-sdk",
  "crossterm",
  "dbus",
@@ -759,6 +752,7 @@ dependencies = [
  "keyring",
  "kitty-graphics-protocol",
  "lru",
+ "mio",
  "nix 0.32.0",
  "open",
  "percent-encoding",
@@ -775,12 +769,14 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "signal-hook-mio",
  "tempfile",
  "textwrap",
  "time",
  "tokio",
  "unicase",
  "unicode-segmentation",
+ "unicode-width",
  "uuid",
  "winapi-util",
  "zeroize",

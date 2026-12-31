@@ -47,8 +47,7 @@ class FixtureBuildTests(unittest.TestCase):
         self.packages.append(package)
         config = tomllib.loads(manifest.read_text())
         self.assertEqual(config["dependencies"]["didakt"]["path"], str(self.root))
-        crossterm = config["patch"]["crates-io"]["crossterm"]
-        self.assertEqual(crossterm["path"], str(self.root / "app/vendor/crossterm"))
+        self.assertNotIn("patch", config)
 
         profile = "release" if "--release" in command else "debug"
         name = config["package"]["name"]

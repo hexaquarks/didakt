@@ -5,7 +5,17 @@ edition = "2024"
 description = "Terminal workspace for discovering, reading and organizing research papers"
 repository = "https://github.com/hexaquarks/didakt"
 homepage = "https://github.com/hexaquarks/didakt"
-license = "MIT"
+license = "MIT AND Apache-2.0"
+include = [
+    "/app/src/",
+    "/app/assets/",
+    "/app/skills/",
+    "/app/tests/**/*.rs",
+    "/app/tests/fixtures/",
+    "/data/",
+    "/LICENSE",
+    "/README.md",
+]
 
 [lib]
 path = "app/src/lib.rs"
@@ -36,7 +46,6 @@ path = "app/tests/workspace_shell.rs"
 
 [dependencies]
 blake3 = "1"
-codex-mermaid = { git = "https://github.com/openai/codex.git", rev = "3d86e43b075adeba2193ec5c22ac92f55afd82e6" }
 copilot-sdk = { version = "=2.0.16", default-features = false, features = ["bundled-cli"] }
 crossterm = "=0.29.0"
 directories = "6"
@@ -68,6 +77,7 @@ time = { version = "0.3", features = ["local-offset", "parsing", "serde"] }
 tokio = { version = "1", features = ["io-util", "process", "rt-multi-thread", "sync", "time"] }
 unicase = "2"
 unicode-segmentation = "1"
+unicode-width = "0.2"
 uuid = { version = "1", features = ["serde", "v4"] }
 zeroize = "1"
 
@@ -75,9 +85,11 @@ zeroize = "1"
 winapi-util = "0.1.11"
 
 [target.'cfg(unix)'.dependencies]
+mio = { version = "1", features = ["os-poll", "os-ext"] }
 nix = { version = "0.32", features = ["process", "signal"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }
 signal-hook = { version = "0.3", default-features = false }
+signal-hook-mio = { version = "0.2", features = ["support-v1_0"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
@@ -115,6 +127,3 @@ opt-level = 3
 
 [profile.dist]
 inherits = "release"
-
-[patch.crates-io]
-crossterm = { path = "app/vendor/crossterm" }

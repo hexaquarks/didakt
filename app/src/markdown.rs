@@ -1070,7 +1070,7 @@ impl<'a> Renderer<'a> {
         let closing = fence.closing_marker(self.source, offset);
         if fence.is_mermaid
             && closing.is_some()
-            && let Ok(diagram) = codex_mermaid::render(&fence.content, self.block_width())
+            && let Ok(diagram) = crate::mermaid::render(&fence.content, self.block_width())
         {
             self.write(&diagram);
             return;
