@@ -11,6 +11,12 @@
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
     import { brew, cargo, download, examples, type Example } from '../lib/site';
 
+    const installMethods = [
+        { name: 'Homebrew', note: 'macOS and Linux' },
+        { name: 'Cargo', note: 'Requires Rust' },
+        { name: 'Download', note: 'macOS, Linux, and Windows x64' }
+    ];
+
     const session = useSession();
     let method = $state('Homebrew');
     let workspace = $derived(session.current);
@@ -142,13 +148,13 @@
         <h2 id="install-title">Install Didakt</h2>
         <div class="methods">
             <div class="choices" role="group" aria-label="Installation method">
-                {#each ['Homebrew', 'Cargo', 'Download'] as choice}
+                {#each installMethods as { name }}
                     <button
                         disabled={!session.ready}
-                        aria-pressed={method === choice}
-                        onclick={() => (method = choice)}
+                        aria-pressed={method === name}
+                        onclick={() => (method = name)}
                     >
-                        {choice}
+                        {name}
                     </button>
                 {/each}
             </div>
@@ -164,7 +170,12 @@
                     {/key}
                 {/if}
             </div>
-            <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
+            <div class="install-footer">
+                {#each installMethods as { name, note }}
+                    <span class={['install-note', { current: method === name }]}>{note}</span>
+                {/each}
+                <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
+            </div>
         </div>
     </section>
 
@@ -539,16 +550,36 @@
         margin-inline: 12px;
     }
 
-    .methods .text-link {
-        display: flex;
-        width: fit-content;
-        min-height: 44px;
-        margin-inline: auto 16px;
-        font-size: 14px;
+    .install-footer {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 12px;
+        padding-inline: clamp(10px, 2vw, 16px);
+        border-radius: 0 0 7px 7px;
+        background: var(--paper);
         color: var(--secondary);
+        font-size: 13px;
     }
 
-    .methods .text-link:hover {
+    /* Size the footer for the longest note so switching methods keeps the guide in place. */
+    .install-note {
+        grid-area: 1 / 1;
+        padding-block: 6px;
+        visibility: hidden;
+    }
+
+    .install-note.current {
+        visibility: visible;
+    }
+
+    .install-footer .text-link {
+        grid-area: 1 / 2;
+        min-height: 44px;
+        color: inherit;
+    }
+
+    .install-footer .text-link:hover {
         color: var(--accent);
     }
 
