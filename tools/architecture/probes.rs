@@ -1,4 +1,4 @@
-// These examples are compiled only by `just architecture`. A missing diagnostic fails the check.
+// These examples are compiled only during the terminal ownership check. A missing diagnostic fails the check.
 #![deny(unfulfilled_lint_expectations)]
 
 // Changing only the policy must invalidate Cargo's cached result.

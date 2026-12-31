@@ -109,6 +109,14 @@ pub fn violations(graph: &Graph, policy: &[(&str, &[&str])]) -> Vec<String> {
         };
 
         for (target, location) in dependencies {
+            if !graph.contains_key(target) {
+                errors.push(format!(
+                    "{location}: '{target}' is not a declared top-level module. \
+                     In {module}, import from the defining module directly so the dependency can be checked."
+                ));
+                continue;
+            }
+
             if allowed.contains(&target.as_str()) {
                 continue;
             }

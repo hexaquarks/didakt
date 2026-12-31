@@ -26,14 +26,17 @@ check:
 
 # Lint the app and test targets.
 [group('Quality')]
-lint:
+lint: terminal-lint
     cargo clippy --locked --all-targets
 
 # Check module dependencies and terminal ownership.
 [group('Quality')]
-architecture:
-    sh tools/architecture/terminal.sh
+architecture: terminal-lint
     cargo test --locked --test architecture
+
+[private]
+terminal-lint:
+    sh tools/architecture/terminal.sh
 
 # Check for unused Rust dependencies with cargo-machete.
 [group('Quality')]

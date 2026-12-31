@@ -157,6 +157,17 @@ fn root_reexports_do_not_create_a_module() {
 }
 
 #[test]
+fn root_aliases_cannot_be_approved_as_modules() {
+    let graph = fixture(&[(
+        "lib.rs",
+        "mod paper {} pub use paper::PaperId; mod data { use crate::PaperId; }",
+    )]);
+    let errors = violations(&graph, &[("paper", &[]), ("data", &["PaperId"])]);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("import from the defining module"));
+}
+
+#[test]
 fn nested_test_attributes_only_exclude_the_guarded_code() {
     for member in [
         "struct A { #[cfg(test)] id: crate::paper::PaperId }",
@@ -193,4 +204,51 @@ fn checks_grouped_imports_in_macro_bodies() {
     )]);
     assert!(graph["data"].contains_key("paper"));
     assert!(graph["data"].contains_key("ui"));
+}
+
+#[test]
+fn follows_self_qualified_parent_paths() {
+    let graph = fixture(&[(
+        "lib.rs",
+        r#"
+        mod data {
+            type Key = self::super::paper::Key;
+            mod nested {
+                use self::super::super::{ui::View, disk::File};
+                use self::super::local;
+            }
+        }
+    "#,
+    )]);
+    let names: Vec<_> = graph["data"].keys().map(String::as_str).collect();
+    assert_eq!(names, ["disk", "paper", "ui"]);
+}
+
+#[test]
+#[should_panic(expected = "use a declared module")]
+fn rejects_qualified_source_inclusion() {
+    fixture(&[("lib.rs", r#"mod data { std::include!("extra.rs"); }"#)]);
+}
+
+#[test]
+fn skips_stringified_paths_and_test_items_inside_macros() {
+    let graph = fixture(&[(
+        "lib.rs",
+        r#"
+        mod data {
+            const NAME: &str = stringify!(crate::ui::View);
+            const OTHER: &str = concat!("name ", stringify!(crate::ui::View));
+            macro_rules! items {
+                () => {
+                    #[cfg(test)] type TestView = crate::ui::View;
+                    #[cfg(unix)] type File = crate::disk::File;
+                    type Key = crate::paper::Key;
+                }
+            }
+            items!();
+        }
+    "#,
+    )]);
+    let names: Vec<_> = graph["data"].keys().map(String::as_str).collect();
+    assert_eq!(names, ["disk", "paper"]);
 }

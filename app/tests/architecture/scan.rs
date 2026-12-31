@@ -58,7 +58,7 @@ impl Scanner<'_> {
             return;
         }
 
-        let Some(first) = segments.next() else {
+        let Some(first) = segments.find(|ident| *ident != "self") else {
             return;
         };
 
@@ -114,6 +114,25 @@ impl Scanner<'_> {
     fn macro_paths(&mut self, tokens: TokenStream) {
         let scan = |input: ParseStream| {
             while !input.is_empty() {
+                // Concrete items inside macro definitions can carry their own cfg.
+                if input.peek(Token![#]) {
+                    let fork = input.fork();
+                    if let Ok(item) = fork.parse::<syn::Item>() {
+                        self.visit_item(&item);
+                        input.advance_to(&fork);
+                        continue;
+                    }
+                }
+
+                if input.peek(Ident::peek_any) && input.peek2(Token![!]) {
+                    let fork = input.fork();
+                    if let Ok(mac) = fork.parse::<syn::Macro>() {
+                        self.visit_macro(&mac);
+                        input.advance_to(&fork);
+                        continue;
+                    }
+                }
+
                 if input.peek(Token![use]) {
                     let fork = input.fork();
                     if let Ok(item) = fork.parse::<syn::ItemUse>() {
@@ -277,8 +296,16 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let path = &mac.path.segments;
+        let standard = path.len() == 1
+            || (path.len() == 2 && (path[0].ident == "std" || path[0].ident == "core"));
+        let name = &path.last().unwrap().ident;
+        if standard && name == "stringify" {
+            return;
+        }
+
         assert!(
-            !mac.path.is_ident("include"),
+            !(standard && name == "include"),
             "{}: use a declared module instead of include! so its dependencies are checked",
             self.file.display()
         );
