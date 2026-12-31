@@ -10,10 +10,10 @@ use super::{
 };
 use crate::{scrollbar::ListRows, theme};
 
-const GENERAL_HEIGHT: u16 = SECTION_HEIGHT + 2;
-const GROUPED_ROW_OFFSETS: [u16; 7] = [2, 3, 6, 7, 8, 9, 10];
-const SPACIOUS_ROW_OFFSETS: [u16; 7] = [2, 4, 8, 10, 12, 14, 16];
-const SPACIOUS_HEIGHT: u16 = 17;
+const GENERAL_HEIGHT: u16 = SECTION_HEIGHT + 3;
+const GROUPED_ROW_OFFSETS: [u16; 8] = [2, 3, 4, 7, 8, 9, 10, 11];
+const SPACIOUS_ROW_OFFSETS: [u16; 8] = [2, 4, 6, 10, 12, 14, 16, 18];
+const SPACIOUS_HEIGHT: u16 = 19;
 const SIDEBAR_TABS: [Option<PaperSideMode>; 4] = [
     None,
     Some(PaperSideMode::Chat),
@@ -38,6 +38,7 @@ pub(super) const MIN_WIDTH: u16 = 24;
 pub(super) enum Preference {
     InputMode,
     AutoCopy,
+    Navigation,
     PdfFit,
     ChatLevel,
     ReaderSidebar,
@@ -46,9 +47,10 @@ pub(super) enum Preference {
 }
 
 impl Preference {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::InputMode,
         Self::AutoCopy,
+        Self::Navigation,
         Self::PdfFit,
         Self::ChatLevel,
         Self::ReaderSidebar,
@@ -59,7 +61,8 @@ impl Preference {
     pub(super) fn next(self) -> Control {
         match self {
             Self::InputMode => Control::Row(Self::AutoCopy),
-            Self::AutoCopy => Control::Row(Self::PdfFit),
+            Self::AutoCopy => Control::Row(Self::Navigation),
+            Self::Navigation => Control::Row(Self::PdfFit),
             Self::PdfFit => Control::Row(Self::ChatLevel),
             Self::ChatLevel => Control::Row(Self::ReaderSidebar),
             Self::ReaderSidebar => Control::Row(Self::SidebarTab),
@@ -72,7 +75,8 @@ impl Preference {
         match self {
             Self::InputMode => Control::Row(Self::InputMode),
             Self::AutoCopy => Control::Row(Self::InputMode),
-            Self::PdfFit => Control::Row(Self::AutoCopy),
+            Self::Navigation => Control::Row(Self::AutoCopy),
+            Self::PdfFit => Control::Row(Self::Navigation),
             Self::ChatLevel => Control::Row(Self::PdfFit),
             Self::ReaderSidebar => Control::Row(Self::ChatLevel),
             Self::SidebarTab => Control::Row(Self::ReaderSidebar),
@@ -84,10 +88,12 @@ impl Preference {
         match (self, compact) {
             (Self::InputMode, false) => "Input mode",
             (Self::AutoCopy, false) => "Auto-copy text",
+            (Self::Navigation, false) => "Navigation",
             (Self::PdfFit, false) => "Open PDFs at",
             (Self::ChatLevel, false) => "Chat level",
             (Self::InputMode, true) => "Mode",
             (Self::AutoCopy, true) => "Auto-copy",
+            (Self::Navigation, true) => "Keys",
             (Self::PdfFit, true) => "PDF",
             (Self::ChatLevel, true) => "Level",
             (Self::ReaderSidebar, false) => "Reader sidebar",
@@ -122,6 +128,13 @@ impl SettingsDialog {
         match preference {
             Preference::InputMode => {
                 draft.input_mode = if right {
+                    EditorInputMode::Vim
+                } else {
+                    EditorInputMode::Standard
+                };
+            }
+            Preference::Navigation => {
+                draft.navigation = if right {
                     EditorInputMode::Vim
                 } else {
                     EditorInputMode::Standard
@@ -162,6 +175,7 @@ impl SettingsDialog {
 
         match preference {
             Preference::InputMode => draft.input_mode = draft.input_mode.toggle(),
+            Preference::Navigation => draft.navigation = draft.navigation.toggle(),
             Preference::AutoCopy => draft.auto_copy = !draft.auto_copy,
             Preference::PdfFit => {
                 draft.pdf_fit = match draft.pdf_fit {
@@ -179,13 +193,19 @@ impl SettingsDialog {
     fn choices(&self, preference: Preference, area: Rect) -> Vec<(Rect, String, bool)> {
         let draft = &self.draft;
         let (labels, first_selected) = match preference {
-            Preference::InputMode => (
-                [
-                    EditorInputMode::Standard.label(),
-                    EditorInputMode::Vim.label(),
-                ],
-                draft.input_mode == EditorInputMode::Standard,
-            ),
+            Preference::InputMode | Preference::Navigation => {
+                let current = match preference {
+                    Preference::InputMode => draft.input_mode,
+                    _ => draft.navigation,
+                };
+                (
+                    [
+                        EditorInputMode::Standard.label(),
+                        EditorInputMode::Vim.label(),
+                    ],
+                    current == EditorInputMode::Standard,
+                )
+            }
             Preference::AutoCopy => (["On", "Off"], draft.auto_copy),
             Preference::PdfFit => (["Fit width", "Fit page"], draft.pdf_fit == PdfFit::Width),
             Preference::ChatLevel => return stepper(area, draft.chat_level.label()),

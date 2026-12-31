@@ -44,6 +44,7 @@ mod source_picker;
 mod terminal_icons;
 mod text;
 mod view;
+mod vim_keys;
 mod workspace_state;
 mod zotero;
 
@@ -91,6 +92,7 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    vim: vim_keys::VimKeys,
     cite: Option<cite::Dialog>,
     cite_write_pending: bool,
     source_dialog: Option<Box<source_picker::Dialog>>,
@@ -162,6 +164,7 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            vim: Default::default(),
             cite: None,
             cite_write_pending: false,
             source_dialog: None,

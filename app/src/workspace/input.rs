@@ -48,6 +48,9 @@ impl Workspace {
     }
 
     pub fn vim_insert_cursor(&self) -> bool {
+        if self.vim_navigation() && self.chat_focused() {
+            return self.vim_typing();
+        }
         if self.notebook_screen() {
             return self.focus.get() == Focus::Content
                 && !self.overlay_open()
@@ -60,7 +63,7 @@ impl Workspace {
         self.notes.visible && self.notes.vim_inserting() && self.paper_side_has_focus()
     }
 
-    fn editing_pdf_search(&self) -> bool {
+    pub(super) fn editing_pdf_search(&self) -> bool {
         self.focus.get() == Focus::Content
             && self.browse.is_none()
             && self
@@ -229,11 +232,11 @@ impl Workspace {
         self.focus.get() == Focus::Navigation && !view::fits_wide_panes(screen)
     }
 
-    fn queue_search_focused(&self) -> bool {
+    pub(super) fn queue_search_focused(&self) -> bool {
         self.queue_has_focus() && self.dashboard.queue.searching() && !self.overlay_open()
     }
 
-    fn library_field_has_focus(&self) -> bool {
+    pub(super) fn library_field_has_focus(&self) -> bool {
         self.destination == Destination::Saved
             && self.focus.get() == Focus::Content
             && self.browse.is_none()
@@ -255,6 +258,14 @@ impl Workspace {
         }
         self.session_input();
 
+        if self.vim_navigation() {
+            self.vim_key(key)
+        } else {
+            self.standard_key(key)
+        }
+    }
+
+    pub(super) fn standard_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if let Some(dialog) = &mut self.about {
             if dialog.key(key) {
                 self.about = None;
@@ -570,7 +581,12 @@ impl Workspace {
             (KeyCode::Char('?'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 self.open_shortcut_help()
             }
-            (KeyCode::Esc, KeyModifiers::NONE) if self.reader.is_some() => self.return_from_paper(),
+            (KeyCode::Esc, KeyModifiers::NONE) if self.reader.is_some() => {
+                // Escape never closes a buffer in Vim.
+                if !self.vim_navigation() {
+                    self.return_from_paper();
+                }
+            }
             (code, KeyModifiers::NONE) if self.focus.get() == Focus::Navigation => {
                 self.handle_tree_key(code)
             }
@@ -820,7 +836,7 @@ impl Workspace {
         }
     }
 
-    fn select_paper_side(&mut self, mode: paper_side::PaperSideMode) {
+    pub(super) fn select_paper_side(&mut self, mode: paper_side::PaperSideMode) {
         if self.browse.is_some() || self.active_document().is_none() {
             return;
         }
@@ -890,7 +906,7 @@ impl Workspace {
 
     pub(super) fn open_shortcut_help(&mut self) {
         self.graphics.get_mut().set_occluded(true);
-        self.shortcuts = Some(ShortcutHelp::new());
+        self.shortcuts = Some(ShortcutHelp::new(self.vim_navigation()));
     }
 
     pub fn cancel_pending_input(&mut self) {
@@ -1525,7 +1541,7 @@ impl Workspace {
         true
     }
 
-    fn can_quote_passage(&self) -> bool {
+    pub(super) fn can_quote_passage(&self) -> bool {
         !self.assistant.is_pending()
             && self
                 .active_document()
@@ -1577,7 +1593,7 @@ impl Workspace {
         true
     }
 
-    fn apply_passage_action(&mut self, action: PassageAction) {
+    pub(super) fn apply_passage_action(&mut self, action: PassageAction) {
         match action {
             PassageAction::RemoveHighlight => self.graphics.get_mut().remove_clicked_highlight(),
             PassageAction::Highlight => {
@@ -2069,7 +2085,7 @@ impl Workspace {
             }
             view::StatusCommand::Key(key) if self.on_reading_queue() => {
                 self.focus_pane(Focus::Content);
-                let _ = self.handle_key(key.into());
+                let _ = self.standard_key(key.into());
             }
             view::StatusCommand::Key(key) if self.activity_screen() => {
                 self.focus_pane(Focus::Content);
@@ -2089,6 +2105,10 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
                 self.handle_project_key(KeyEvent::from(key));
             }
+            // Vim's Back button, because Escape stays in the paper there.
+            view::StatusCommand::Key(KeyCode::Char('q')) if self.vim_navigation() => {
+                self.return_from_paper();
+            }
             view::StatusCommand::Key(key) => self.handle_pane_key(KeyEvent::from(key)),
         }
     }
@@ -2107,7 +2127,7 @@ impl Workspace {
         }
     }
 
-    fn activate_reader_control(&mut self, key: KeyCode) {
+    pub(super) fn activate_reader_control(&mut self, key: KeyCode) {
         self.graphics.get_mut().end_drag();
 
         if key == KeyCode::Char('o') {

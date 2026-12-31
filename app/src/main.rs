@@ -178,7 +178,10 @@ fn run_events(
 
             if redraw {
                 workspace.draw_synchronized(&mut io::stdout(), |workspace, writer| {
-                    input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
+                    // Vim navigation also needs Ctrl-i to differ from Tab.
+                    let modified_keys =
+                        workspace.pdf_selection_active() || workspace.vim_navigation();
+                    input_mode.update_selection_keys(writer, modified_keys)?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
                     terminal.draw(|frame| {
                         if monochrome {

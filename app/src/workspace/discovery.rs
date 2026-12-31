@@ -475,6 +475,22 @@ impl Discovery {
         self.restore_scope(initial);
     }
 
+    pub(super) fn typing(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Move between Subjects and Papers. False at the outer edge.
+    pub(super) fn step_pane(&mut self, right: bool) -> bool {
+        let target = if right {
+            Pane::Papers
+        } else {
+            Pane::Categories
+        };
+        let moved = self.pane != target;
+        self.focus_pane(target);
+        moved
+    }
+
     fn draft_mut(&mut self) -> Option<&mut String> {
         match self.input.as_mut()? {
             Input::Filter { draft, .. } | Input::Search(draft) => Some(draft),

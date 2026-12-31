@@ -306,7 +306,26 @@ impl Page {
     pub fn step(&self, index: usize, key: crossterm::event::KeyCode) -> Option<usize> {
         use crossterm::event::KeyCode;
 
+        let blank = |glyph: usize| {
+            self.value[self.glyphs[glyph].bytes.clone()]
+                .trim()
+                .is_empty()
+        };
         let next = match key {
+            KeyCode::Home => return Some(self.glyphs[index].line_start),
+            KeyCode::End => return Some(self.line_end(index)),
+            KeyCode::Char('w') => {
+                let after = self.word(index).last + 1;
+                return (after..self.len()).find(|&glyph| !blank(glyph));
+            }
+            KeyCode::Char('e') => {
+                let next = (index + 1..self.len()).find(|&glyph| !blank(glyph))?;
+                return Some(self.word(next).last);
+            }
+            KeyCode::Char('b') => {
+                let previous = (0..index).rev().find(|&glyph| !blank(glyph))?;
+                return Some(self.word(previous).first);
+            }
             KeyCode::Left => index.checked_sub(1)?,
             KeyCode::Right => index + 1,
             KeyCode::Down => self.line_end(index) + 1,

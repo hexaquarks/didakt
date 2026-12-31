@@ -174,6 +174,7 @@ pub(in crate::workspace) struct PaneFooter {
     lines: Vec<Line<'static>>,
     actions: Vec<(usize, u16, u16, StatusCommand)>,
     gap: usize,
+    vim: bool,
     pub(super) saved_warning: bool,
     width: usize,
     max_rows: usize,
@@ -186,6 +187,15 @@ impl PaneFooter {
             max_rows,
             gap: CONTROL_GAP,
             ..Self::default()
+        }
+    }
+
+    /// Escape never closes a paper in Vim navigation.
+    fn back_key(&self, label: &str) -> (KeyCode, &'static str) {
+        if self.vim && label == "Back" {
+            (KeyCode::Char('q'), "q")
+        } else {
+            (KeyCode::Esc, "Esc")
         }
     }
 
@@ -1391,6 +1401,7 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
 }
 
 fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
+    footer.vim = workspace.vim_navigation();
     let queued = workspace.content_queue_target().is_some();
     let ready = workspace.active_document().is_some();
 
@@ -1409,7 +1420,8 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         if searching || selection.is_some() {
             pdf_back_control(footer, queued, "Clear");
         } else {
-            footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
+            let (key, caption) = footer.back_key("Back");
+            footer.shortcut(StatusCommand::Key(key), caption, "Back");
             if let Some(action) = reader.and_then(|reader| reader.recovery())
                 && action != Recovery::Back
             {
@@ -1451,10 +1463,11 @@ fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
         minimum += theme::keycap(OPEN_QUEUE_HINT).width() + CONTROL_GAP;
     }
 
-    let mut highlight = theme::shortcuts(&[("h", "Highlight")]);
+    let highlight_key = if footer.vim { "m" } else { "h" };
+    let mut highlight = theme::shortcuts(&[(highlight_key, "Highlight")]);
     let check = theme::copy_confirmation(0);
     if width < minimum + highlight.width() + check.width() + 2 * CONTROL_GAP {
-        highlight = Line::from(theme::keycap("h"));
+        highlight = Line::from(theme::keycap(highlight_key));
     }
     let reserved = highlight.width() + CONTROL_GAP;
     let show_highlight = width >= minimum + reserved;
@@ -1514,7 +1527,8 @@ fn pdf_actions(footer: &mut PaneFooter, queued: bool, label: &'static str) {
 }
 
 fn pdf_back_control(footer: &mut PaneFooter, queued: bool, label: &'static str) {
-    let controls = theme::shortcuts(&[("Esc", label), (ACTIONS_HINT, "Actions")]);
+    let (key, caption) = footer.back_key(label);
+    let controls = theme::shortcuts(&[(caption, label), (ACTIONS_HINT, "Actions")]);
     let mut required = controls.width();
     if queued {
         let queue = theme::shortcuts(&[(OPEN_QUEUE_HINT, Command::OpenQueue.label())]);
@@ -1525,11 +1539,11 @@ fn pdf_back_control(footer: &mut PaneFooter, queued: bool, label: &'static str) 
     }
 
     // Keep Actions reachable even when a resized PDF only fits one keycap.
-    let escape = StatusCommand::Key(KeyCode::Esc);
+    let escape = StatusCommand::Key(key);
     if required <= footer.width {
-        footer.shortcut(escape, "Esc", label);
+        footer.shortcut(escape, caption, label);
     } else {
-        let back = Line::from(theme::keycap("Esc"));
+        let back = Line::from(theme::keycap(caption));
         let minimum = back.width() + footer.gap + theme::keycap(ACTIONS_HINT).width();
         if minimum <= footer.width {
             footer.push(back, Some(escape));
@@ -1826,9 +1840,11 @@ impl GlobalStatus {
         let area = layout.status;
         let width = usize::from(area.width);
         let indicator = if workspace.prefix.armed && !workspace.overlay_open() {
-            Self::prefix_indicator(width)
+            Self::indicator("PREFIX", width)
         } else {
-            None
+            workspace
+                .vim_status()
+                .and_then(|status| Self::indicator(&status, width))
         };
         let indicator_width = indicator.as_ref().map_or(0, Span::width);
         let width = width - indicator_width;
@@ -1942,12 +1958,10 @@ impl GlobalStatus {
             .find(|line| line.width() <= available)
     }
 
-    fn prefix_indicator(width: usize) -> Option<Span<'static>> {
-        const LABEL: &str = "PREFIX";
-
-        let mut indicator = theme::keycap(LABEL);
+    fn indicator(label: &str, width: usize) -> Option<Span<'static>> {
+        let mut indicator = theme::keycap(label);
         if indicator.width() > width {
-            indicator = Span::raw(LABEL);
+            indicator = Span::raw(label.to_owned());
         }
 
         let style = theme::text().fg(theme::CANVAS).bg(theme::ACCENT).bold();

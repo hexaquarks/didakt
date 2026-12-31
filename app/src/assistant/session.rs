@@ -479,6 +479,12 @@ impl Assistant {
         }
     }
 
+    pub(crate) fn choose_model(&mut self) {
+        if !self.is_pending() {
+            self.provider_dialog = Some(self.open_provider_dialog(Command::Model));
+        }
+    }
+
     pub(crate) fn command_suggestions_open(&self) -> bool {
         !self.is_pending() && self.suggestions.open(self.command_draft())
     }
@@ -870,7 +876,7 @@ impl Assistant {
         true
     }
 
-    pub(super) fn set_chat_scroll(&mut self, offset: usize) {
+    pub(crate) fn set_chat_scroll(&mut self, offset: usize) {
         if let Some(chat) = self.conversation_mut() {
             chat.transcript.get_mut().scroll_to(offset);
         }

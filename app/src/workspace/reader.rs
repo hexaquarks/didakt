@@ -441,6 +441,28 @@ impl Reader {
         self.position = graphics.reveal_link(target);
     }
 
+    pub(super) fn scroll_rows(&mut self, rows: i32, graphics: &mut PageGraphics) {
+        if self.document().is_some() {
+            self.manual_move(graphics.scroll(self.position, rows));
+        }
+    }
+
+    pub(super) fn go_to_page(&mut self, page: usize, graphics: &mut PageGraphics) {
+        if let Some(document) = self.document() {
+            let page = page.clamp(1, document.page_count());
+            self.jump_to_page(page, graphics);
+        }
+    }
+
+    pub(super) fn outline_open(&self) -> bool {
+        self.pages.borrow().outline_open()
+    }
+
+    /// The current Find match, where a caret can start.
+    pub(super) fn found_text(&self) -> Option<(usize, crate::pdf::search::Region)> {
+        self.search.borrow().as_ref()?.reveal()
+    }
+
     fn set_page(&mut self, page: usize, graphics: &mut PageGraphics) {
         self.release_search();
         graphics.stop_following_selection();

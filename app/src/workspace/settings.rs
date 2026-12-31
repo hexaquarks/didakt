@@ -29,7 +29,7 @@ use theme::ThemeName;
 use theme_picker::ThemePicker;
 
 const DIALOG_WIDTH: u16 = 106;
-const DIALOG_HEIGHT: u16 = 23;
+const DIALOG_HEIGHT: u16 = 25;
 const SIDEBAR_WIDTH: u16 = 17;
 const STACKED_WIDTH: u16 = 61;
 const PADDED_HEIGHT: u16 = 12;
@@ -83,6 +83,7 @@ pub(super) struct EditorSettings {
     #[serde(default)]
     pub(super) include_without_pdf: bool,
     pub(super) input_mode: EditorInputMode,
+    pub(super) navigation: EditorInputMode,
     pub(super) sources: Sources,
     #[serde(
         default,
@@ -110,6 +111,7 @@ impl Default for EditorSettings {
         Self {
             include_without_pdf: false,
             input_mode: EditorInputMode::default(),
+            navigation: EditorInputMode::default(),
             sources: Sources::default(),
             browse_provider: Sources::default(),
             inbox_provider: Sources::default(),
@@ -385,7 +387,7 @@ impl SettingsDialog {
             picker: None,
             focus: Control::Sidebar,
             section: Section::General,
-            bindings: ShortcutHelp::new(),
+            bindings: ShortcutHelp::new(draft.navigation == EditorInputMode::Vim),
             detail: Provider::OpenAlex,
             general_scroll: RefCell::default(),
             sources_scroll: RefCell::default(),
