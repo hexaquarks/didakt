@@ -1,0 +1,173 @@
+use std::collections::BTreeSet;
+
+use super::scan::Graph;
+
+// These are the direct module dependencies we have reviewed, including existing
+// cycles. Removing an import must also retire its permission.
+pub const DEPENDENCIES: &[(&str, &[&str])] = &[
+    ("action_picker", &["theme"]),
+    ("arxiv", &["discovery", "paper"]),
+    (
+        "assistant",
+        &[
+            "conversation_storage",
+            "loading",
+            "markdown",
+            "page_graphics",
+            "paper",
+            "pdf",
+            "scrollbar",
+            "theme",
+        ],
+    ),
+    ("catalog", &["discovery"]),
+    ("citation", &["discovery", "paper", "pdf"]),
+    ("conversation_storage", &["paper", "paper_files"]),
+    (
+        "discovery",
+        &[
+            "arxiv", "catalog", "citation", "openalex", "paper", "pdf", "taxonomy",
+        ],
+    ),
+    ("library", &["paper", "paper_files"]),
+    ("loading", &[]),
+    ("markdown", &["math", "theme"]),
+    ("math", &[]),
+    (
+        "openalex",
+        &["catalog", "discovery", "paper", "pdf", "taxonomy"],
+    ),
+    (
+        "page_graphics",
+        &[
+            "action_picker",
+            "library",
+            "paper",
+            "paper_files",
+            "pdf",
+            "theme",
+        ],
+    ),
+    ("paper", &["discovery"]),
+    ("paper_files", &["paper"]),
+    (
+        "paper_notes",
+        &["library", "markdown", "paper", "paper_files"],
+    ),
+    ("paper_source", &["paper", "pdf"]),
+    (
+        "pdf",
+        &[
+            "discovery",
+            "library",
+            "openalex",
+            "page_graphics",
+            "paper",
+            "paper_files",
+        ],
+    ),
+    ("projects", &["paper"]),
+    ("scrollbar", &["theme"]),
+    ("taxonomy", &["catalog", "discovery"]),
+    ("theme", &["page_graphics"]),
+    (
+        "workspace",
+        &[
+            "action_picker",
+            "arxiv",
+            "assistant",
+            "citation",
+            "conversation_storage",
+            "discovery",
+            "library",
+            "loading",
+            "markdown",
+            "math",
+            "openalex",
+            "page_graphics",
+            "paper",
+            "paper_files",
+            "paper_notes",
+            "paper_source",
+            "pdf",
+            "projects",
+            "scrollbar",
+            "taxonomy",
+            "theme",
+        ],
+    ),
+];
+
+pub fn violations(graph: &Graph, policy: &[(&str, &[&str])]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (module, dependencies) in graph {
+        let Some((_, allowed)) = policy.iter().find(|(name, _)| name == module) else {
+            errors.push(format!(
+                "Classify new module '{module}' in app/tests/architecture/policy.rs."
+            ));
+            continue;
+        };
+
+        for (target, location) in dependencies {
+            if allowed.contains(&target.as_str()) {
+                continue;
+            }
+
+            let mut path = vec![module.as_str()];
+            let cycle = if reaches(graph, target, module, &mut BTreeSet::new(), &mut path) {
+                format!(" This closes a cycle: {}.", path.join(" -> "))
+            } else {
+                String::new()
+            };
+            errors.push(format!(
+                "{location}: {module} must not depend on {target}.{cycle} \
+                 Pass the required data in or move this operation to their caller."
+            ));
+        }
+
+        for target in *allowed {
+            if !dependencies.contains_key(*target) {
+                errors.push(format!(
+                    "Remove the unused permission {module} -> {target} from policy.rs."
+                ));
+            }
+        }
+    }
+
+    for (module, _) in policy {
+        if !graph.contains_key(*module) {
+            errors.push(format!(
+                "Remove the missing module '{module}' from policy.rs."
+            ));
+        }
+    }
+    errors
+}
+
+fn reaches<'a>(
+    graph: &'a Graph,
+    current: &'a str,
+    goal: &str,
+    visited: &mut BTreeSet<&'a str>,
+    path: &mut Vec<&'a str>,
+) -> bool {
+    if !visited.insert(current) {
+        return false;
+    }
+    path.push(current);
+
+    if let Some(dependencies) = graph.get(current) {
+        if let Some((direct, _)) = dependencies.get_key_value(goal) {
+            path.push(direct);
+            return true;
+        }
+
+        for next in dependencies.keys() {
+            if reaches(graph, next, goal, visited, path) {
+                return true;
+            }
+        }
+    }
+    path.pop();
+    false
+}
