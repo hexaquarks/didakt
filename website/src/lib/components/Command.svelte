@@ -1,10 +1,10 @@
 <script lang="ts">
     import CopyButton from './CopyButton.svelte';
 
-    let { command, appearance }: { command: string; appearance?: 'terminal' } = $props();
+    let { command }: { command: string } = $props();
 </script>
 
-<div class={['command', { terminal: appearance === 'terminal' }]}>
+<div class="command">
     <span aria-hidden="true">$</span>
     <code>
         {#each command.split(/(?<=\w\/)/) as segment, index}
@@ -51,46 +51,6 @@
         padding: 10px 0;
         overflow-wrap: anywhere;
         user-select: all;
-    }
-
-    .terminal {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        gap: 0 0.7rem;
-        padding: 0;
-        border-radius: 8px;
-    }
-
-    .terminal::before {
-        content: '';
-        grid-column: 1 / -1;
-        height: 24px;
-        border-bottom: 1px solid var(--rule);
-        border-radius: 7px 7px 0 0;
-        background:
-            radial-gradient(circle at 15px center, var(--rule) 3px, transparent 3.5px),
-            radial-gradient(circle at 25px center, var(--rule) 3px, transparent 3.5px),
-            radial-gradient(circle at 35px center, var(--rule) 3px, transparent 3.5px), #101315;
-    }
-
-    .terminal span,
-    .terminal code {
-        align-self: start;
-        padding-top: 14px;
-    }
-
-    .terminal span {
-        margin-left: 14px;
-    }
-
-    .terminal :global(button.copy) {
-        margin: 4px;
-        border: 1px solid var(--rule);
-        border-radius: 5px;
-    }
-
-    .terminal :global(button.copy:focus-visible) {
-        outline-offset: -3px;
     }
 
     @media (max-width: 480px) {

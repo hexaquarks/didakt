@@ -69,14 +69,14 @@
 
 <Guide
     {chapters}
-    appearance="docs"
+    class="docs-guide"
     title="Getting started"
     summary="Install Didakt, find a paper and bring its references into your next draft."
 >
     <section id="install">
         <h2>Install Didakt</h2>
         <h3><a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> (macOS and Linux)</h3>
-        <Command appearance="terminal" command={brew} />
+        <Command command={brew} />
         <p>Run <code>didakt</code> to open your library.</p>
 
         <h3>Download a binary</h3>
@@ -110,16 +110,16 @@
             <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>.
         </p>
         <p>Install the latest stable version, then run <code>didakt</code>.</p>
-        <Command appearance="terminal" command={cargo} />
+        <Command command={cargo} />
 
         <h3 id="run-from-source">Run from source</h3>
         <p>
             Use <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
             <a href="#source">Cargo</a> to run the latest code on <code>main</code>.
         </p>
-        <Command appearance="terminal" command="git clone https://github.com/hexaquarks/didakt.git" />
-        <Command appearance="terminal" command="cd didakt" />
-        <Command appearance="terminal" command="cargo run --locked" />
+        <Command command="git clone https://github.com/hexaquarks/didakt.git" />
+        <Command command="cd didakt" />
+        <Command command="cargo run --locked" />
 
         <h3>If a Cargo build reports missing tools or libraries</h3>
         <ul>
@@ -423,7 +423,7 @@
             Linux, check that <code>mutool</code> is on your <code>PATH</code>. If the command prints no path,
             install MuPDF tools and start Didakt again.
         </p>
-        <Command appearance="terminal" command="command -v mutool" />
+        <Command command="command -v mutool" />
         <p>
             If only one paper fails, check whether the source offers an accessible PDF. Press <kbd>r</kbd> in the
             reader to retry.
@@ -443,6 +443,130 @@
 </Guide>
 
 <style>
+    :global(.guide.docs-guide) {
+        --body: system-ui, sans-serif;
+        --page: #171b1f;
+        --rule: #2a3035;
+        --tint: #11252a;
+        padding-top: clamp(24px, 3vw, 42px);
+    }
+
+    :global(.docs-guide > nav) {
+        padding-top: 0;
+        margin-top: 4px;
+    }
+
+    :global(.guide.docs-guide > nav a) {
+        padding: 8px 14px;
+        border-left-width: 1px;
+        line-height: 1.45;
+    }
+
+    :global(.guide.docs-guide > nav a[aria-current]) {
+        border-radius: 0 4px 4px 0;
+        box-shadow: inset 1px 0 var(--accent);
+        font-weight: 650;
+    }
+
+    :global(.docs-guide > article) {
+        max-width: 720px;
+        color: #cdd2d7;
+        font: 400 17px/1.65 var(--body);
+    }
+
+    :global(.docs-guide article > header) {
+        margin-bottom: 24px;
+    }
+
+    :global(.docs-guide article h1),
+    :global(.docs-guide article h2),
+    :global(.docs-guide article h3) {
+        font-family: var(--body);
+        color: var(--ink);
+    }
+
+    :global(.docs-guide article h1) {
+        margin-bottom: 8px;
+        font-size: clamp(34px, 4vw, 48px);
+        letter-spacing: -0.04em;
+    }
+
+    :global(.docs-guide article > header p) {
+        line-height: 1.55;
+    }
+
+    :global(.guide.docs-guide article > section) {
+        padding-top: 28px;
+    }
+
+    :global(.docs-guide article h2) {
+        margin-bottom: 16px;
+        font-size: clamp(25px, 2.3vw, 31px);
+    }
+
+    :global(.docs-guide article h3) {
+        font-size: 1.15em;
+        line-height: 1.3;
+    }
+
+    :global(.docs-guide article h2 + h3) {
+        margin-top: 0;
+    }
+
+    :global(.docs-guide article p + ul),
+    :global(.docs-guide article p + ol),
+    :global(.docs-guide article ul + p) {
+        margin-top: 12px;
+    }
+
+    :global(.guide.docs-guide article p code),
+    :global(.guide.docs-guide article li code) {
+        padding: 0.1em 0.35em;
+        border-radius: 4px;
+        background: var(--page);
+        color: #e0e6eb;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+    }
+
+    :global(.docs-guide article .command) {
+        border-radius: 6px;
+    }
+
+    :global(.docs-guide article .command + .command) {
+        margin-top: 8px;
+    }
+
+    :global(.docs-guide article .command > .copy:focus-visible) {
+        outline-offset: -3px;
+    }
+
+    :global(.docs-guide article .command .copy > [role='status']:empty) {
+        position: absolute;
+    }
+
+    @media (max-width: 760px) {
+        :global(.docs-guide > nav) {
+            gap: 4px 8px;
+            margin: 0 0 24px;
+            font-size: 14px;
+        }
+
+        :global(.guide.docs-guide > nav a) {
+            padding: 7px 8px;
+            border-left: 1px solid transparent;
+            color: var(--secondary);
+        }
+
+        :global(.guide.docs-guide > nav a[aria-current]) {
+            color: var(--accent);
+        }
+
+        :global(.docs-guide > article) {
+            font-size: 16px;
+        }
+    }
+
     table {
         width: 100%;
         border-collapse: collapse;
