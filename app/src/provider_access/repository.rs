@@ -201,6 +201,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn metadata_timeout_allows_fallback_but_an_invalid_request_does_not() {
+        // Keep the connection open without serving a response.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let access = Access::default();
+
+        let timeout = runtime.block_on(fetch_metadata(&access, &http, Repository::Hal, endpoint));
+        assert!(matches!(timeout, Err(DiscoveryError::Unavailable(_))));
+
+        let invalid = Url::parse("file:///metadata").unwrap();
+        let rejected = runtime.block_on(fetch_metadata(&access, &http, Repository::Elife, invalid));
+        assert!(matches!(rejected, Err(DiscoveryError::Failed(_))));
+    }
+
+    #[test]
     fn only_repository_outages_trigger_preview_retries() {
         let gate = Gate::default();
         let outage = gate.download_error(DiscoveryError::Unavailable("offline".into()));

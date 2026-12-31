@@ -885,6 +885,24 @@ mod tests {
     }
 
     #[test]
+    fn europe_pmc_rejects_a_subject_from_another_provider_before_fetching() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Shared::new(cache, reqwest::Client::new(), Quota::default());
+        let mut worker = Worker::new(Rc::new(shared));
+        let mut check = request();
+        check.filter = ArrivalFilter::EuropePmc("doaj:cardiology-and-cardiovascular-medicine");
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (send, _) = mpsc::channel();
+        let result = runtime.block_on(worker.arrivals(check, &send));
+
+        assert_eq!(result.err(), Some("Unknown Europe PMC subject.".into()));
+    }
+
+    #[test]
     fn europe_pmc_plans_archive_checks_without_publisher_locations() {
         let mut check = request();
         check.filter = ArrivalFilter::EuropePmc("epmc:cardiology");

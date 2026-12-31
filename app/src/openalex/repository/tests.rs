@@ -265,6 +265,8 @@ fn psyarxiv_checks_the_listed_version_and_native_ancestry_before_fetching() {
     let version = NonZeroU32::new(2).unwrap();
     let details = preprint::version_url("abcd3", version);
     let file = work.copies().pop().unwrap();
+    assert!(!preprint::available(b"not JSON", "abcd3", version, &file));
+
     let available = json!({
         "id":"abcd3", "version":2, "state":"published", "filesAvailable":true,
         "fileUrl":"/preprint/abcd3/v2.pdf"
