@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     catalog::{Catalog, RepositoryScope, Subject},
-    discovery::{Feed, OpenAlexFilter, Provider, Route},
+    provider::{Feed, OpenAlexFilter, Provider, Route},
 };
 
 use super::Taxonomy;

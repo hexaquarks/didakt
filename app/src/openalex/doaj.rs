@@ -8,9 +8,10 @@ use tokio::time::{Instant, sleep_until};
 use super::{DiscoveryError, MAX_RESPONSE_BYTES, Page, Shared, Work, inbox, retry_after, works};
 use crate::{
     catalog::{Catalog, Subject},
-    discovery::{Feed, Query, Route},
     paper::{Paper, PaperId, Publication, valid_doaj_id},
     pdf::publisher_url,
+    provider::{Feed, Route},
+    search::Query,
 };
 
 const ENDPOINT: &str = "https://doaj.org/api/search/articles/";

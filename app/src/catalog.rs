@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use crate::discovery::{Feed, OpenAlexFilter, Provider, Repository, Route};
+use crate::provider::{Feed, OpenAlexFilter, Provider, Repository, Route};
 
 mod load;
 #[cfg(test)]

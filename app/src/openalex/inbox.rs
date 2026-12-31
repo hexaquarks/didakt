@@ -8,7 +8,7 @@ use time::{Date, Duration};
 use tokio::sync::{Semaphore, watch};
 
 use super::{DiscoveryError, MAX_PARALLEL_PDFS, Page, Paper, SEARCH_LIMIT, Shared, Worker, works};
-use crate::discovery::{OpenAlexFilter, Provider, Repository, Route};
+use crate::provider::{OpenAlexFilter, Provider, Repository, Route};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArrivalFilter {
@@ -203,7 +203,7 @@ impl Worker {
     ) -> Result<ArrivalBatch, DiscoveryError> {
         if let ArrivalFilter::Doaj(key) = request.filter
             && crate::taxonomy::subscription_route(key)
-                != Some(crate::discovery::Route::Doaj(Some(key)))
+                != Some(crate::provider::Route::Doaj(Some(key)))
         {
             return Err("Unknown DOAJ subject.".into());
         }
@@ -216,7 +216,7 @@ impl Worker {
 
         if let ArrivalFilter::EuropePmc(key) = request.filter
             && crate::taxonomy::subscription_route(key)
-                != Some(crate::discovery::Route::EuropePmc(Some(key)))
+                != Some(crate::provider::Route::EuropePmc(Some(key)))
         {
             return Err("Unknown Europe PMC subject.".into());
         }

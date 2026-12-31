@@ -6,7 +6,7 @@ use super::scan::Graph;
 // cycles. Removing an import must also retire its permission.
 pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     ("action_picker", &["theme"]),
-    ("arxiv", &["discovery", "paper"]),
+    ("arxiv", &["paper", "provider", "search"]),
     (
         "assistant",
         &[
@@ -20,13 +20,22 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
             "theme",
         ],
     ),
-    ("catalog", &["discovery"]),
-    ("citation", &["discovery", "paper", "pdf"]),
+    ("catalog", &["provider"]),
+    ("citation", &["paper", "pdf", "provider"]),
+    (
+        "citation_index",
+        &["arxiv", "citation", "paper", "provider", "search"],
+    ),
     ("conversation_storage", &["paper", "paper_files"]),
     (
         "discovery",
         &[
-            "arxiv", "catalog", "citation", "openalex", "paper", "pdf", "taxonomy",
+            "arxiv",
+            "citation_index",
+            "openalex",
+            "pdf",
+            "provider",
+            "search",
         ],
     ),
     ("library", &["paper", "paper_files"]),
@@ -35,7 +44,15 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     ("math", &[]),
     (
         "openalex",
-        &["catalog", "discovery", "paper", "pdf", "taxonomy"],
+        &[
+            "catalog",
+            "citation_index",
+            "paper",
+            "pdf",
+            "provider",
+            "search",
+            "taxonomy",
+        ],
     ),
     (
         "page_graphics",
@@ -48,7 +65,7 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
             "theme",
         ],
     ),
-    ("paper", &["discovery"]),
+    ("paper", &["provider"]),
     ("paper_files", &["paper"]),
     (
         "paper_notes",
@@ -58,17 +75,19 @@ pub const DEPENDENCIES: &[(&str, &[&str])] = &[
     (
         "pdf",
         &[
-            "discovery",
             "library",
             "openalex",
             "page_graphics",
             "paper",
             "paper_files",
+            "provider",
         ],
     ),
     ("projects", &["paper"]),
+    ("provider", &[]),
     ("scrollbar", &["theme"]),
-    ("taxonomy", &["catalog", "discovery"]),
+    ("search", &["catalog", "paper", "provider", "taxonomy"]),
+    ("taxonomy", &["catalog", "provider"]),
     ("theme", &["page_graphics"]),
     (
         "workspace",

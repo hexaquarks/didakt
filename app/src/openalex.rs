@@ -32,9 +32,9 @@ use tokio::{
 };
 
 use crate::{
-    discovery::{Completion, DiscoveryError, FeedResults, Query, Request},
     paper::{Paper, PaperId},
     pdf::PdfCache,
+    search::{Completion, DiscoveryError, FeedResults, Query, Request},
 };
 use works::{PAGE_SIZE, Page, Work};
 
@@ -119,7 +119,7 @@ impl Client {
         let _ = self.arrivals.send(None);
     }
 
-    pub(crate) fn cancel_disabled(&self, sources: crate::discovery::Sources) {
+    pub(crate) fn cancel_disabled(&self, sources: crate::search::Sources) {
         self.citations.cancel_disabled(sources);
         self.updates.send_if_modified(|pending| {
             if pending
@@ -310,10 +310,10 @@ impl Worker {
             )
             .await?;
 
-        if let crate::discovery::Route::Repository(repo, _) = query.route() {
+        if let crate::provider::Route::Repository(repo, _) = query.route() {
             self.shared.cache.repositories.gate(repo).available(repo)?;
         }
-        if matches!(query.route(), crate::discovery::Route::EuropePmc(_)) {
+        if matches!(query.route(), crate::provider::Route::EuropePmc(_)) {
             self.shared.cache.europe.available()?;
         }
         let offset = query.start + checked;
@@ -657,7 +657,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discovery::Route;
+    use crate::provider::Route;
     use serde_json::json;
     use std::{
         io::{BufRead, BufReader, Write},

@@ -16,9 +16,10 @@ use time::{Date, format_description::well_known::Iso8601};
 use super::{DiscoveryError, Page, Shared, Work, works};
 use crate::{
     catalog::{Catalog, RepositoryScope},
-    discovery::{Feed, Query, Repository, Route},
     paper::{Paper, PaperId},
     pdf::PdfCache,
+    provider::{Feed, Repository, Route},
+    search::Query,
 };
 
 const INVALID: &str = "Could not read repository results.";

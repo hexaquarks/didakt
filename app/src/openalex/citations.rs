@@ -6,11 +6,13 @@ use reqwest::Url;
 use tokio::{sync::watch, time::Instant};
 
 use super::{DiscoveryError, MAX_METADATA_PAGES, Page, SEARCH_LIMIT, Shared, Work, europe, works};
-use crate::discovery::{
+use crate::citation_index::{
     CitationAvailability, CitationCompletion, CitationDirection, CitationPage, CitationRequest,
-    CitationRow, Provider, Sources,
+    CitationRow,
 };
 use crate::paper::{Paper, PaperId};
+use crate::provider::Provider;
+use crate::search::Sources;
 
 pub(crate) const PAGE_SIZE: usize = 5;
 const READABLE_TARGET: usize = 2;

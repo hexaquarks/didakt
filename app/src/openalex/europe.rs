@@ -20,8 +20,9 @@ use tokio::{
 use super::{DiscoveryError, Page, Shared, Work, works};
 use crate::{
     catalog::Catalog,
-    discovery::{Feed, Query, Route},
     paper::{Paper, PaperId, Publication},
+    provider::{Feed, Route},
+    search::Query,
 };
 
 pub(super) const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";

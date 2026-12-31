@@ -1,171 +1,18 @@
-mod citations;
-pub use citations::{
+use std::io;
+
+use crate::{arxiv, openalex, pdf::PdfCache};
+
+pub use crate::citation_index::{
     CitationAvailability, CitationCompletion, CitationDirection, CitationPage, CitationRequest,
     CitationRow,
 };
-mod query;
-mod repository;
-mod sources;
-pub use repository::Repository;
-
-pub(crate) use sources::Sources;
-
-use std::io;
-
-use crate::{arxiv, openalex, paper::Paper, pdf::PdfCache};
-
 pub use crate::openalex::inbox::ArrivalFilter;
 pub use crate::openalex::{ArrivalBatch, ArrivalCompletion, ArrivalRequest, OpenAlexQuota};
-pub(crate) use query::MAX_RESULTS;
-pub use query::{Feed, PublicationWindow, Query};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Provider {
-    Arxiv,
-    OpenAlex,
-    EuropePmc,
-    Repository(Repository),
-    Doaj,
-}
-
-impl Provider {
-    pub(crate) const ALL: [Self; 4 + Repository::ALL.len()] = [
-        Self::Arxiv,
-        Self::OpenAlex,
-        Self::EuropePmc,
-        Self::Doaj,
-        Self::Repository(Repository::Hal),
-        Self::Repository(Repository::PsyArxiv),
-        Self::Repository(Repository::Osti),
-        Self::Repository(Repository::WorldBank),
-        Self::Repository(Repository::Elife),
-        Self::Repository(Repository::Usgs),
-    ];
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Arxiv => "arXiv",
-            Self::OpenAlex => "OpenAlex",
-            Self::EuropePmc => "Europe PMC",
-            Self::Doaj => "DOAJ",
-            Self::Repository(repo) => repo.name(),
-        }
-    }
-
-    pub fn supports(self, feed: Feed) -> bool {
-        match feed {
-            Feed::Recent => true,
-            Feed::BestMatch => self != Self::Repository(Repository::Usgs),
-            Feed::MostCited => matches!(self, Self::OpenAlex | Self::EuropePmc),
-            Feed::Hot | Feed::Popular => self == Self::Arxiv,
-        }
-    }
-
-    pub(crate) fn verifies_pdfs(self) -> bool {
-        self != Self::Arxiv
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenAlexFilter {
-    Domain(&'static str),
-    Field(&'static str),
-    Subfield(&'static str),
-    Topic(&'static str),
-}
-
-/// A missing native filter means a global search on the selected provider.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Route {
-    Arxiv(Option<&'static str>),
-    OpenAlex(Option<OpenAlexFilter>),
-    Doaj(Option<&'static str>),
-    EuropePmc(Option<&'static str>),
-    Repository(Repository, Option<&'static str>),
-}
-
-impl Route {
-    pub fn global() -> Self {
-        Self::OpenAlex(None)
-    }
-
-    pub fn provider(self) -> Provider {
-        match self {
-            Self::Arxiv(_) => Provider::Arxiv,
-            Self::OpenAlex(_) => Provider::OpenAlex,
-            Self::Doaj(_) => Provider::Doaj,
-            Self::EuropePmc(_) => Provider::EuropePmc,
-            Self::Repository(repo, _) => Provider::Repository(repo),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Request {
-    pub generation: u64,
-    pub query: Option<Query>,
-}
-
-#[derive(Debug)]
-pub struct Completion {
-    pub generation: u64,
-    pub result: Result<FeedResults, DiscoveryError>,
-}
-
-/// Only a provider outage may change the route. Quota, validation and query
-/// failures must reach the reader without another provider request.
-#[derive(Debug, PartialEq, Eq)]
-pub enum DiscoveryError {
-    Unavailable(String),
-    Failed(String),
-}
-
-impl DiscoveryError {
-    pub(crate) fn http(status: reqwest::StatusCode, message: String) -> Self {
-        if status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT {
-            Self::Unavailable(message)
-        } else {
-            Self::Failed(message)
-        }
-    }
-
-    pub(crate) fn transport(error: &reqwest::Error, message: String) -> Self {
-        if error.is_connect() || error.is_timeout() {
-            Self::Unavailable(message)
-        } else {
-            Self::Failed(message)
-        }
-    }
-
-    pub(crate) fn into_message(self) -> String {
-        match self {
-            Self::Unavailable(message) | Self::Failed(message) => message,
-        }
-    }
-}
-
-impl From<&str> for DiscoveryError {
-    fn from(message: &str) -> Self {
-        Self::Failed(message.to_owned())
-    }
-}
-
-#[derive(Debug)]
-pub enum FeedResults {
-    // Every row in this batch is visible. PDF retries can still update those rows.
-    RowsReady,
-    CheckingPdf { rank: usize, paper: Box<Paper> },
-    // A verified copy can be shown while other candidates are still in flight.
-    Readable { rank: usize, paper: Box<Paper> },
-    Skipped { next: Option<usize> },
-    Verified { next: Option<usize> },
-    Papers(Vec<Paper>),
-    // A full page can still be the last when the total is an exact multiple of the limit.
-    LastPage(Vec<Paper>),
-    Announcements(Vec<Paper>),
-    ScoresUnavailable,
-    NoRankedMatches,
-}
+pub use crate::provider::{Feed, OpenAlexFilter, Provider, Repository, Route};
+pub use crate::search::{
+    Completion, DiscoveryError, FeedResults, PublicationWindow, Query, Request,
+};
+pub(crate) use crate::search::{MAX_RESULTS, Sources};
 
 pub struct Client {
     sources: std::cell::Cell<Sources>,
@@ -277,6 +124,32 @@ impl Client {
         self.arxiv
             .try_completion()
             .or_else(|| self.openalex.as_ref()?.try_completion())
+    }
+}
+
+impl Client {
+    pub fn submit_citations(&self, request: CitationRequest) -> Result<(), DiscoveryError> {
+        self.cancel_citations();
+        let provider = request.provider()?;
+        if !self.sources.get().allows(provider) {
+            return Err("Citation source is disabled.".into());
+        }
+
+        self.openalex
+            .as_ref()
+            .ok_or("Discovery requires a PDF cache")?
+            .citations
+            .submit(request)
+    }
+
+    pub fn cancel_citations(&self) {
+        if let Some(client) = &self.openalex {
+            client.citations.cancel();
+        }
+    }
+
+    pub fn try_citations(&self) -> Option<CitationCompletion> {
+        self.openalex.as_ref()?.citations.poll()
     }
 }
 

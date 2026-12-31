@@ -3,6 +3,7 @@ pub mod arxiv;
 pub mod assistant;
 pub mod catalog;
 pub mod citation;
+mod citation_index;
 pub mod conversation_storage;
 pub mod discovery;
 pub mod library;
@@ -17,7 +18,9 @@ pub mod paper_notes;
 pub mod paper_source;
 pub mod pdf;
 pub mod projects;
+mod provider;
 mod scrollbar;
+mod search;
 pub mod taxonomy;
 pub mod theme;
 

@@ -12,7 +12,10 @@ use tokio::{
     time::Instant,
 };
 
-use crate::discovery::{DiscoveryError, Provider, Repository, Sources};
+use crate::{
+    provider::{Provider, Repository},
+    search::{DiscoveryError, Sources},
+};
 
 /// Browse, Following, reader downloads and indirect archive links share a
 /// schedule. A pause applies to the whole repository, not just one endpoint.

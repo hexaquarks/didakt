@@ -16,7 +16,7 @@ use tempfile::NamedTempFile;
 use super::{
     PDF_USER_AGENT, PdfCache, PreviewPdf, page_bounds_script, parse_page_dimensions, pdf_digest,
 };
-use crate::{discovery::Repository, paper::PaperId};
+use crate::{paper::PaperId, provider::Repository};
 
 const PMC_CLOUD: &str = "pmc-oa-opendata.s3.amazonaws.com";
 const MAX_DISCOVERY_PAGES: usize = 1_000;

@@ -8,7 +8,7 @@ use std::{
 
 use reqwest::{StatusCode, Url, blocking::Client as HttpClient, redirect::Policy, retry};
 
-use crate::discovery::{Completion, DiscoveryError, FeedResults, MAX_RESULTS, Query, Request};
+use crate::search::{Completion, DiscoveryError, FeedResults, MAX_RESULTS, Query, Request};
 
 use super::{
     CoverageCompletion, CoverageRequest, CoverageResult, FeedError, Search, announcements,
