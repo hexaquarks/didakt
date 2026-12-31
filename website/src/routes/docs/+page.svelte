@@ -69,7 +69,6 @@
 
 <Guide
     {chapters}
-    class="docs-guide"
     title="Getting started"
     summary="Set up Didakt, find and read papers, then export citations for your next draft."
 >
@@ -444,132 +443,13 @@
 </Guide>
 
 <style>
-    :global(html:has(.docs-guide)) {
-        --page: #1d2228;
-        --rule: #2c3239;
-        --ink: #f0f4f7;
-        --secondary: #b8c3ce;
-        --tint: #143139;
-    }
-
-    :global(body:has(.docs-guide) .masthead.wrap) {
-        width: 100%;
-        padding: 12px clamp(20px, 3vw, 56px);
-    }
-
-    :global(body:has(.docs-guide) .masthead .brand img) {
-        width: clamp(132px, 13vw, 170px);
-    }
-
-    :global(.guide.wrap.docs-guide) {
-        --body: system-ui, sans-serif;
-        --rail: clamp(250px, 23vw, 340px);
-        display: grid;
-        width: 100%;
-        padding: 0;
-        grid-template-columns: var(--rail) minmax(0, 1fr);
-        gap: 0;
-    }
-
-    :global(.guide.docs-guide > nav) {
-        top: 18px;
-        max-height: calc(100dvh - 36px);
-        padding: 32px clamp(20px, 2.2vw, 38px);
-        font: 450 15px/1.4 var(--body);
-    }
-
-    :global(.docs-guide > nav span) {
-        margin: 28px 0 10px;
-        font: 600 12px/1.5 var(--mono);
-        letter-spacing: 0.11em;
-        text-transform: uppercase;
-        color: #97a7b6;
-    }
-
-    :global(.docs-guide > nav span:first-child) {
-        margin-top: 0;
-    }
-
-    :global(.guide.docs-guide > nav a) {
-        padding: 7px 12px;
-        border-left-width: 1px;
-    }
-
-    :global(.guide.docs-guide > nav a[aria-current]) {
-        box-shadow: inset 2px 0 var(--accent);
-        font-weight: 600;
-    }
-
-    :global(.guide.docs-guide > article) {
-        padding: 40px clamp(32px, 6vw, 112px) 80px;
-        border-left: 1px solid var(--rule);
-        color: #c3cdd7;
-        font: 400 18px/1.7 var(--body);
-    }
-
-    :global(.guide.docs-guide article > header),
-    :global(.docs-guide article > section) {
-        max-width: 780px;
-    }
-
-    :global(.guide.docs-guide article > header) {
-        margin-bottom: 32px;
-    }
-
-    :global(.guide.docs-guide article h1),
-    :global(.guide.docs-guide article h2),
-    :global(.guide.docs-guide article h3) {
-        font-family: var(--body);
-        color: var(--ink);
-    }
-
-    :global(.guide.docs-guide article h1) {
-        margin-bottom: 10px;
-        font-size: clamp(38px, 4vw, 54px);
-        letter-spacing: -0.04em;
-    }
-
-    :global(.guide.docs-guide article > header p) {
-        font-size: 1.1em;
-        line-height: 1.5;
-    }
-
-    :global(.guide.docs-guide article > section) {
-        padding-block: 32px 52px;
-    }
-
-    :global(.guide.docs-guide article h2) {
-        margin-bottom: 22px;
-        font-size: clamp(29px, 2.6vw, 36px);
-    }
-
-    :global(.guide.docs-guide article h3) {
-        margin: 36px 0 14px;
-        font-size: 1.28em;
-        line-height: 1.35;
-    }
-
-    :global(.guide.docs-guide article h2 + h3) {
-        margin-top: 0;
-    }
-
-    :global(.docs-guide article p + ul),
-    :global(.docs-guide article p + ol),
-    :global(.docs-guide article ul + p) {
+    :global(.guide article p + ul),
+    :global(.guide article p + ol),
+    :global(.guide article ul + p) {
         margin-top: 16px;
     }
 
-    :global(.guide.docs-guide article p code),
-    :global(.guide.docs-guide article li code) {
-        padding: 0.12em 0.35em;
-        border-radius: 4px;
-        background: var(--page);
-        color: #e0e6eb;
-        -webkit-box-decoration-break: clone;
-        box-decoration-break: clone;
-    }
-
-    :global(.docs-guide article .command) {
+    :global(.guide article .command) {
         display: grid;
         grid-template-columns: auto minmax(0, 1fr) auto;
         gap: 0 10px;
@@ -578,7 +458,7 @@
         font-size: 15px;
     }
 
-    :global(.docs-guide article .command::before) {
+    :global(.guide article .command::before) {
         content: '';
         grid-column: 1 / -1;
         height: 32px;
@@ -590,83 +470,51 @@
             radial-gradient(circle at 48px center, #47535e 4px, transparent 4.5px), #15191d;
     }
 
-    :global(.docs-guide article .command > span),
-    :global(.docs-guide article .command > code) {
+    :global(.guide article .command > span),
+    :global(.guide article .command > code) {
         align-self: start;
         padding-block: 16px;
     }
 
-    :global(.docs-guide article .command > span) {
+    :global(.guide article .command > span) {
         margin-left: 18px;
     }
 
-    :global(.docs-guide article .command > .copy) {
+    :global(.guide article .command > .copy) {
         margin-right: 6px;
         color: var(--secondary);
     }
 
-    :global(.docs-guide article .command:has(+ .command)) {
+    :global(.guide article .command:has(+ .command)) {
         border-bottom: 0;
         border-bottom-right-radius: 0;
         border-bottom-left-radius: 0;
     }
 
-    :global(.docs-guide article .command + .command) {
+    :global(.guide article .command + .command) {
         border-top-right-radius: 0;
         border-top-left-radius: 0;
     }
 
-    :global(.docs-guide article .command + .command::before) {
+    :global(.guide article .command + .command::before) {
         display: none;
     }
 
-    :global(.docs-guide article .command > .copy:focus-visible) {
+    :global(.guide article .command > .copy:focus-visible) {
         outline-offset: -3px;
     }
 
-    :global(.docs-guide article .command .copy > [role='status']:empty) {
+    :global(.guide article .command .copy > [role='status']:empty) {
         position: absolute;
     }
 
     @media (max-width: 760px) {
-        :global(.guide.wrap.docs-guide) {
-            display: block;
-        }
-
-        :global(.guide.docs-guide > nav) {
-            gap: 2px 6px;
-            padding: 16px var(--edge);
-            margin: 0;
-            max-height: none;
-            border-bottom: 1px solid var(--rule);
-            font-size: 14px;
-        }
-
-        :global(.docs-guide > nav span) {
-            display: none;
-        }
-
-        :global(.guide.docs-guide > nav a) {
-            padding: 7px 8px;
-            color: var(--secondary);
-        }
-
-        :global(.guide.docs-guide > nav a[aria-current]) {
-            color: var(--accent);
-        }
-
-        :global(.guide.docs-guide > article) {
-            padding: 26px var(--edge) 48px;
-            border: 0;
-            font-size: 16px;
-        }
-
-        :global(.docs-guide article .command) {
+        :global(.guide article .command) {
             gap: 0 6px;
             font-size: 13px;
         }
 
-        :global(.docs-guide article .command > span) {
+        :global(.guide article .command > span) {
             margin-left: 10px;
         }
     }
