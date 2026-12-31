@@ -92,6 +92,7 @@ security-framework = "3.7"
 [lints.rust]
 # Platform operations go through the safe APIs provided by the dependencies.
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(didakt_architecture)'] }
 
 [lints.clippy]
 # Debug prints can corrupt the terminal display while the app is running.

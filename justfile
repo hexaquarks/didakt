@@ -29,6 +29,14 @@ check:
 lint:
     cargo clippy --locked --all-targets
 
+# Check the workspace and terminal boundaries in production library code.
+[group('Quality')]
+architecture:
+    CLIPPY_CONF_DIR="$PWD/tools/architecture" cargo clippy --locked --lib -- \
+        --cfg didakt_architecture \
+        -D clippy::disallowed-types -D clippy::disallowed-methods \
+        -D clippy::disallowed-macros
+
 # Check for unused Rust dependencies with cargo-machete.
 [group('Quality')]
 machete:
