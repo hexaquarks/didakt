@@ -144,6 +144,7 @@ fn opencode_login_filters_models_and_keeps_the_question_after_a_failure() {
     let prompt = requests[3].body["prompt"].as_str().unwrap();
     let (instructions, input) = prompt.split_once("\n\nJSON input:\n").unwrap();
     assert_chat_instructions(instructions);
+    let (input, _) = input.rsplit_once("\n\n").unwrap();
     assert_grounded(input);
 }
 

@@ -110,7 +110,9 @@ fn answers_send_one_labeled_prompt_and_unwrap_the_json_reply() {
             let (instructions, input) = prompt.split_once("\n\nJSON input:\n").unwrap();
             assert!(instructions.starts_with("Use only the supplied paper."));
             assert!(instructions.contains(&answer_schema().to_string()));
+            let (input, reminder) = input.split_once("\n\n").unwrap();
             assert_eq!(input, "Which site? Page 1: Ridge site.");
+            assert_eq!(reminder, FORMAT_REMINDER);
         }
 
         for text in ["", "No JSON here.", "} reversed {", "{\"passages\":"] {

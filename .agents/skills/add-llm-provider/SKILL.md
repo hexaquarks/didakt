@@ -43,7 +43,8 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
 - Use `/api/experimental/generate/text`. It runs without a session, so paper text cannot reach OpenCode's
   tools or files. Avoid the session endpoints and the `opencode` command.
 - The endpoint takes one prompt string and returns one reply without token counts. Put the schema in the
-  prompt. Cut the reply to its outermost JSON object before the shared parser checks it.
+  prompt and repeat the format after the input, because a question can ask for another one. Cut the reply
+  to its outermost JSON object before the shared parser checks it.
 - Map failures from the HTTP status and the `reason` field. Discard the raw `message`.
 
 ### Hosted Gemini

@@ -23,6 +23,8 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(75);
 const MAX_REGISTRATION_BYTES: u64 = 16 * 1024;
 const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
+const FORMAT_REMINDER: &str =
+    "Reply with only the JSON object that matches the schema. Put the whole answer inside it.";
 
 pub(super) fn valid_model(model: &str) -> bool {
     split_model(model).is_some()
@@ -95,11 +97,13 @@ pub(super) async fn answer(
     let service = OpenCode::open(registration)?;
 
     // This endpoint takes one string. Label where the instructions end and the paper starts.
+    // Repeat the format last, because a question such as "answer in one sentence" can override it.
     let text = format!(
-        "{}\n\nReturn only a JSON object matching this schema: {}\n\nJSON input:\n{}",
+        "{}\n\nReturn only a JSON object matching this schema: {}\n\nJSON input:\n{}\n\n{}",
         prompt.instructions,
         answer_schema(),
-        prompt.input
+        prompt.input,
+        FORMAT_REMINDER
     );
     let request = service
         .client
