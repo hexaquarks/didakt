@@ -108,7 +108,7 @@
             If you don’t have Rust and Cargo, install them with
             <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>.
         </p>
-        <p>Install Didakt {version}, then run <code>didakt</code>.</p>
+        <p>Install the latest stable version, then run <code>didakt</code>.</p>
         <Command command={cargo} />
 
         <h3 id="run-from-source">Run from source</h3>

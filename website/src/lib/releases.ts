@@ -1,5 +1,21 @@
 export const releases = [
     {
+        version: 'v0.5.1',
+        date: '2027-01-01',
+        title: 'Install Didakt with Cargo',
+        highlights: [
+            {
+                topic: 'Run cargo install didakt',
+                href: '/docs/#source',
+                text: 'to build the latest stable release from crates.io.'
+            },
+            {
+                topic: 'Hide the sidebar',
+                text: 'to give the paper more room. Restore it when you need to switch projects or papers.'
+            }
+        ]
+    },
+    {
         version: 'v0.5.0',
         date: '2026-12-30',
         title: 'Read on Windows and pick up where you left off',
