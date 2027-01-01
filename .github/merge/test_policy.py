@@ -2,6 +2,7 @@ import json
 import subprocess
 import unittest
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import dependencies as deps
@@ -151,6 +152,7 @@ class Gate(unittest.TestCase):
         self.runs = []
         self.jobs = {}
         self.active = True
+        self.checks = []
         self.reads = 0
         self.swap = None
         self.files = COMMIT["files"]
@@ -167,6 +169,7 @@ class Gate(unittest.TestCase):
                 "actor": BOT,
                 "status": "completed",
                 "run_attempt": 1,
+                "run_number": 2,
             })
             self.jobs[name] = [{"name": key, "conclusion": "success"} for key in expected]
 
@@ -200,9 +203,9 @@ class Gate(unittest.TestCase):
         if route == "commits/main":
             return {"sha": "base"}
         if route.startswith("commits/head/check-runs"):
-            return {"total_count": 0, "check_runs": []}
+            return {"total_count": len(self.checks), "check_runs": self.checks}
         if route.startswith("commits/head/status"):
-            return {"total_count": 1, "statuses": [{}], "state": "success"}
+            return {"total_count": 1, "statuses": [{"context": policy.GATE, "state": "pending"}]}
         self.fail(route)
 
     def manual(self, state):
@@ -211,13 +214,16 @@ class Gate(unittest.TestCase):
         self.assertTrue(all(route == "statuses/head" and method == "POST" for route, method, _ in self.writes))
         self.assertEqual(self.writes[-1][2]["state"], state)
 
-    def test_squash(self):
+    def assert_squash(self):
         policy.evaluate(17, self.trigger)
         route, method, data = self.writes[-1]
         self.assertEqual((route, method), ("pulls/17/merge", "PUT"))
         self.assertEqual(data["sha"], "head")
         self.assertEqual(data["merge_method"], "squash")
         self.assertTrue(data["commit_title"].endswith("(#17)"))
+
+    def test_squash(self):
+        self.assert_squash()
 
     def test_activation(self):
         self.active = False
@@ -259,6 +265,42 @@ class Gate(unittest.TestCase):
     def test_conflict(self):
         self.pr["mergeable_state"] = "dirty"
         self.manual("success")
+
+    def test_previous_cancelled_run(self):
+        self.runs.append(dict(self.runs[1], run_number=1, conclusion="cancelled"))
+        self.assert_squash()
+
+    def test_reopened(self):
+        self.runs.insert(0, dict(self.runs[1], run_number=1))
+        self.assert_squash()
+
+    def test_current_failure(self):
+        self.runs.append(dict(self.runs[1], run_number=3, conclusion="failure"))
+        self.manual("failure")
+
+    def test_auxiliary_failure(self):
+        self.checks.append({"name": "preview", "conclusion": "failure"})
+        self.manual("failure")
+
+    def test_refresh(self):
+        with patch.dict("os.environ", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event"):
+            with patch.object(Path, "read_text", return_value="{}"), patch.object(policy, "pages") as pages:
+                pages.side_effect = [[PR], [], self.files, []]
+                policy.main()
+        self.assertEqual([data["state"] for _, _, data in self.writes], ["pending", "success"])
+
+    def test_shared_head(self):
+        with patch.dict("os.environ", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event"):
+            with patch.object(Path, "read_text", return_value="{}"), patch.object(policy, "pages") as pages:
+                pages.return_value = [PR, dict(PR, number=18, user=OTHER)]
+                policy.main()
+        self.assertEqual([data["state"] for _, _, data in self.writes], ["failure", "failure"])
+
+    def test_permissions(self):
+        workflow = (Path(__file__).parents[1] / "workflows/merge.yml").read_text()
+        for scope in ("checks: read", "actions: read", "statuses: write", "contents: write", "pull-requests: read"):
+            self.assertIn("      " + scope + "\n", workflow)
+        self.assertNotIn("actions/checkout", workflow)
 
     def test_paths(self):
         self.assertEqual(policy.required_workflows(["website/package-lock.json"]), {"release", "tests", "website"})

@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import time
+from collections import Counter
 from pathlib import Path
 
 from dependencies import FILES, REPOSITORY, ManualReview, dependabot, identify, validate_files
@@ -141,12 +142,23 @@ def green(pr, automatic):
 
     result = api(f"actions/runs?head_sha={pr['head']['sha']}&event=pull_request&per_page=100")
     runs = result["workflow_runs"]
-    if len(runs) != result["total_count"] or any(run["conclusion"] != "success" for run in runs):
+    if len(runs) != result["total_count"]:
         return False
 
+    # Reopening can create a new run for the same head. A rerun keeps its run number.
+    latest = {}
+    for run in runs:
+        if run["pull_requests"] and not any(item["number"] == pr["number"] for item in run["pull_requests"]):
+            continue
+        previous = latest.get(run["workflow_id"])
+        if not previous or run["run_number"] > previous["run_number"]:
+            latest[run["workflow_id"]] = run
+
+    if any(run["conclusion"] != "success" for run in latest.values()):
+        return False
     for name in required_workflows(paths):
-        matches = [run for run in runs if run["workflow_id"] == WORKFLOWS[name][0]]
-        if len(matches) != 1 or not passing_run(pr, name, matches[0], automatic):
+        run = latest.get(WORKFLOWS[name][0])
+        if not run or not passing_run(pr, name, run, automatic):
             return False
     return True
 
@@ -160,7 +172,9 @@ def other_checks_passed(sha):
             return False
 
     statuses = api(f"commits/{sha}/status?per_page=100")
-    return len(statuses["statuses"]) == statuses["total_count"] and statuses["state"] == "success"
+    if len(statuses["statuses"]) != statuses["total_count"]:
+        return False
+    return all(item["state"] == "success" for item in statuses["statuses"] if item["context"] != GATE)
 
 
 def protected():
@@ -192,7 +206,7 @@ def evaluate(number, trigger):
     if not automatic and not manual and review != "APPROVED":
         report(sha, "failure", "Needs hexaquarks approval on this head")
         return
-    if not green(pr, automatic):
+    if not green(pr, automatic) or not other_checks_passed(sha):
         report(sha, "failure", "Waiting for all applicable CI jobs to pass")
         return
 
@@ -230,11 +244,21 @@ def evaluate(number, trigger):
 
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    trigger = event["workflow_run"]
-    for pr in pages("pulls?state=open&base=main"):
-        # Fork review events can lack a PR association. Re-read reviews from GitHub.
-        if trigger["event"] == "pull_request_review" or pr["head"]["sha"] == trigger["head_sha"]:
-            evaluate(pr["number"], trigger)
+    trigger = event.get("workflow_run", {"event": os.environ["GITHUB_EVENT_NAME"]})
+    pulls = list(pages("pulls?state=open&base=main"))
+    counts = Counter(pr["head"]["sha"] for pr in pulls)
+    for pr in pulls:
+        sha = pr["head"]["sha"]
+        if trigger["event"] == "pull_request" and sha != trigger["head_sha"]:
+            continue
+        if trigger["event"] == "pull_request_target" and event["number"] != pr["number"]:
+            continue
+
+        # A commit status is shared across PRs. Never grant ambiguous heads a pass.
+        if counts[sha] > 1:
+            report(sha, "failure", "Multiple pull requests share this head")
+            continue
+        evaluate(pr["number"], trigger)
 
 
 if __name__ == "__main__":

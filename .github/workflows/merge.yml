@@ -1,6 +1,10 @@
 name: Evaluate pull requests
 
 on:
+  workflow_dispatch:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
   workflow_run:
     workflows: [Release, Tests, Website, Windows tests, Review changed]
     types: [completed]
@@ -11,14 +15,17 @@ jobs:
   evaluate:
     if: >-
       github.repository == 'hexaquarks/didakt' &&
-      (github.event.workflow_run.event == 'pull_request' ||
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.event == 'pull_request' ||
        github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: merge-policy-${{ github.event.workflow_run.head_sha }}
+      group: merge-policy-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.run_id }}
     permissions:
       actions: read
+      checks: read
       contents: write
       pull-requests: read
       statuses: write
