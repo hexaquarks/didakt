@@ -74,8 +74,28 @@ class FormulaTests(unittest.TestCase):
                     tap.check(Path(folder), "0.5.1", publish=False)
 
                 path.write_text(self.updated)
-                tap.check(Path(folder), "0.5.1", publish=True)
+                with patch("tap.require_merge") as merge:
+                    tap.check(Path(folder), "0.5.1", publish=True)
+                    merge.assert_called_once()
             propose.assert_not_called()
+
+    @patch("tap.fetch", return_value=b'{"protection_rules":[]}')
+    def test_unprotected_environment_blocks_publication(self, fetch):
+        with self.assertRaisesRegex(ValueError, "required reviewers"):
+            tap.require_approvals()
+
+    @patch("tap.require_approvals")
+    @patch("tap.fetch")
+    def test_catch_up_before_publishing_next_version(self, fetch, approvals):
+        fetch.side_effect = [b'{"tag_name":"v0.5.1"}', self.old.encode()]
+        with self.assertRaisesRegex(ValueError, "previous Homebrew release 0.5.1"):
+            tap.preflight("0.5.2")
+
+    @patch("tap.git", return_value="direct")
+    @patch("tap.fetch", return_value=b"[]")
+    def test_direct_write_is_not_a_merge(self, fetch, git):
+        with self.assertRaises(public.Pending):
+            tap.require_merge(Path.cwd())
 
     @patch("tap.git")
     def test_concurrent_main_change_blocks_proposal(self, git):

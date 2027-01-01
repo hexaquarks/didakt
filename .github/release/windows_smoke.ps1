@@ -9,11 +9,12 @@ try {
         $size = $console.WindowSize
         $area = New-Object System.Management.Automation.Host.Rectangle 0,0,($size.Width-1),($size.Height-1)
         $cells = $console.GetBufferContents($area)
-        $screen = -join (foreach ($cell in $cells) { $cell.Character })
-        if ($screen.Contains('Saved papers')) { exit 0 }
+        $characters = foreach ($cell in $cells) { $cell.Character }
+        $screen = -join $characters
+        if ($screen.Contains('Reading-order')) { exit 0 }
         Start-Sleep -Milliseconds 250
     }
-    throw "Didakt never displayed Saved papers"
+    throw "Didakt never displayed text from the cached PDF"
 } finally {
     if (!$app.HasExited) { $app.Kill() }
 }

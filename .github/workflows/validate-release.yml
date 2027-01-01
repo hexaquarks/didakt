@@ -46,6 +46,10 @@ jobs:
           test "$GITHUB_REF" = "refs/tags/v$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      - name: Require protected release gates and a public upgrade baseline
+        if: github.repository == 'hexaquarks/didakt' && !fromJSON(inputs.plan).announcement_is_prerelease
+        run: python3 -B .github/release/tap.py --preflight
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

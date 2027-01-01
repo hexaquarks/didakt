@@ -7,8 +7,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.error import HTTPError
 
-from public import DOWNLOAD, UNIX, Pending, checksum, latest, retry
+from public import DOWNLOAD, RELEASES, REPO, UNIX, Pending, checksum, fetch, latest, retry
 
 TAP = "hexaquarks/homebrew-tap"
 FORMULA = "Formula/didakt.rb"
@@ -102,12 +103,53 @@ def propose(version, content):
     ], check=True)
 
 
+def require_merge(directory):
+    commit = git("-C", directory, "log", "-1", "--format=%H", "--", FORMULA)
+    pulls = json.loads(fetch(f"https://api.github.com/repos/{TAP}/commits/{commit}/pulls"))
+    for pull in pulls:
+        if (
+            pull["merged_at"]
+            and pull["base"]["ref"] == "main"
+            and pull["base"]["repo"]["full_name"] == TAP
+            and pull["merge_commit_sha"] == commit
+        ):
+            print(f"Verified merged tap change {pull['html_url']}")
+            return
+
+    raise Pending("No merged tap PR for the current formula commit")
+
+
+def require_approvals():
+    # GitHub may create an unprotected environment when a name is first used.
+    for name in ("release-publication", "homebrew-proposal", "homebrew-merged"):
+        url = f"https://api.github.com/repos/{REPO}/environments/{name}"
+        try:
+            rules = json.loads(fetch(url))["protection_rules"]
+        except HTTPError as error:
+            raise RuntimeError(f"Cannot verify release environment {name}: {error}") from error
+
+        if not any(rule["type"] == "required_reviewers" and rule["reviewers"] for rule in rules):
+            raise ValueError(f"Configure required reviewers for {name} before publication")
+
+
+def preflight(version):
+    require_approvals()
+    previous = json.loads(fetch(f"{RELEASES}/latest"))["tag_name"].removeprefix("v")
+    if number(previous) >= number(version):
+        raise ValueError(f"Expected a newer release than {previous}")
+
+    source = fetch(f"https://raw.githubusercontent.com/{TAP}/main/{FORMULA}").decode()
+    if VERSION.findall(source) != [previous]:
+        raise ValueError(f"Finish the previous Homebrew release {previous} before publishing")
+
+
 def check(directory, version, publish):
     assets = latest(version)
     hashes = {name: checksum(version, name, assets) for name in UNIX}
     source = (directory / FORMULA).read_text()
     expected = update(source, version, hashes)
     if source == expected:
+        require_merge(directory)
         print(f"Tap already matches {version}")
         return
 
@@ -130,17 +172,19 @@ def check(directory, version, publish):
 
 def verify(version):
     with tempfile.TemporaryDirectory() as directory:
-        git("clone", "--depth=1", f"https://github.com/{TAP}.git", directory)
+        git("clone", f"https://github.com/{TAP}.git", directory)
         check(Path(directory), version, publish=False)
 
 
 if __name__ == "__main__":
     version = os.environ["VERSION"]
-    if sys.argv[1:] == ["--verify"]:
+    if sys.argv[1:] == ["--preflight"]:
+        preflight(version)
+    elif sys.argv[1:] == ["--verify"]:
         retry(lambda: verify(version))
     elif not sys.argv[1:]:
         with tempfile.TemporaryDirectory() as directory:
             git("clone", f"https://github.com/{TAP}.git", directory)
             check(Path(directory), version, publish=True)
     else:
-        raise SystemExit("Expected no arguments or --verify")
+        raise SystemExit("Expected no arguments, --preflight or --verify")
