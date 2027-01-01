@@ -138,7 +138,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           python3 -B "$GITHUB_WORKSPACE/.github/release/registry.py"
-          cargo install didakt --root "$RUNNER_TEMP/registry"
+          CARGO_HOME="$RUNNER_TEMP/registry" cargo install didakt
           python3 -B "$GITHUB_WORKSPACE/.github/release/smoke.py" "$RUNNER_TEMP/registry/bin/didakt"
 
   tap:
@@ -179,13 +179,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        method: [fresh, upgrade]
-    runs-on: macos-15
+        include:
+          - runner: macos-15
+            method: fresh
+          - runner: ubuntu-24.04
+            method: fresh
+          - runner: macos-15
+            method: upgrade
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Enable the runner's Linux Homebrew installation
+        if: runner.os == 'Linux'
+        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
       - env:
           VERSION: ${{ needs.publish.outputs.version }}
         run: python3 -B .github/release/brew.py "${{ matrix.method }}"

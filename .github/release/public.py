@@ -80,7 +80,10 @@ def checksum(version, name, assets):
 
 def download(directory, version, name, assets):
     expected = retry(lambda: checksum(version, name, assets))
-    data = retry(lambda: fetch(f"{DOWNLOAD}/v{version}/{name}"))
+    url = f"{DOWNLOAD}/v{version}/{name}"
+    if name == INSTALLER:
+        url = f"https://github.com/{REPO}/releases/latest/download/{name}"
+    data = retry(lambda: fetch(url))
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"Corrupt download: {name}")
 
@@ -113,10 +116,11 @@ def archive(directory, version, target):
 
     if name == "didakt-aarch64-apple-darwin.tar.gz":
         installer = download(directory, version, INSTALLER, assets)
-        prefix = directory / "shell"
-        env = dict(os.environ, DIDAKT_UNMANAGED_INSTALL=str(prefix))
+        home = directory / "shell"
+        home.mkdir()
+        env = dict(os.environ, HOME=str(home), DIDAKT_NO_MODIFY_PATH="1")
         subprocess.run(["sh", installer], check=True, env=env)
-        installed = prefix / "didakt"
+        installed = home / ".local/bin/didakt"
         if installed.read_bytes() != binary.read_bytes():
             raise ValueError("Shell installation differs from verified archive")
         script = Path(__file__).with_name("smoke.py")

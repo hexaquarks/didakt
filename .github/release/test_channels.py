@@ -148,6 +148,30 @@ class PublicTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Corrupt"):
             public.download(Path.cwd(), "0.5.1", name, assets)
 
+    @patch("public.fetch", return_value=b"stale installer")
+    def test_latest_installer_must_match_tag(self, fetch):
+        assets = {public.INSTALLER: "sha256:" + "a" * 64}
+        with self.assertRaisesRegex(ValueError, "Corrupt"):
+            public.download(Path.cwd(), "0.5.1", public.INSTALLER, assets)
+        fetch.assert_called_once_with(
+            "https://github.com/hexaquarks/didakt/releases/latest/download/didakt-installer.sh"
+        )
+
+    @patch("brew.shutil.which")
+    @patch("brew.subprocess.check_output")
+    def test_brew_rejects_shadowed_renderer(self, prefix, which):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix.return_value = directory
+            binary = Path(directory) / "bin/mutool"
+            binary.parent.mkdir()
+            binary.touch()
+            which.return_value = __file__
+            with self.assertRaisesRegex(RuntimeError, "active mupdf-tools"):
+                brew.linked_binary("mupdf-tools", "mutool")
+
+            which.return_value = str(binary)
+            self.assertEqual(brew.linked_binary("mupdf-tools", "mutool"), binary)
+
     @patch("registry.fetch")
     def test_registry_propagation_and_yank(self, fetch):
         fetch.return_value = b'{"vers":"0.5.0"}'

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -30,7 +31,7 @@ def upgrade(tap, version):
     checkout = ["git", "-C", tap, "checkout"]
     subprocess.run([*checkout, "--detach", commit], check=True)
     subprocess.run(["brew", "install", FORMULA_NAME], check=True)
-    binary = installed_binary()
+    binary = linked_binary(FORMULA_NAME, "didakt")
     if subprocess.check_output([binary, "--version"], text=True).strip() != f"didakt {previous}":
         raise ValueError(f"Expected to upgrade from {previous}")
 
@@ -38,14 +39,20 @@ def upgrade(tap, version):
     subprocess.run(["brew", "upgrade", FORMULA_NAME], check=True)
 
 
-def installed_binary():
-    prefix = subprocess.check_output(["brew", "--prefix"], text=True).strip()
-    return Path(prefix) / "bin/didakt"
+def linked_binary(formula, name):
+    prefix = subprocess.check_output(["brew", "--prefix", formula], text=True).strip()
+    selected = shutil.which(name)
+    if not selected or not (Path(prefix) / "bin" / name).samefile(selected):
+        raise RuntimeError(f"Expected {name} from the active {formula} keg")
+    return Path(selected)
 
 
 def install(version, method):
-    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or installed_binary().exists():
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or shutil.which("didakt"):
         raise RuntimeError("Homebrew checks require a fresh hosted runner")
+
+    if shutil.which("mutool"):
+        raise RuntimeError("Start without MuPDF to verify Homebrew dependency installation")
 
     os.environ["HOMEBREW_NO_AUTO_UPDATE"] = "1"
     subprocess.run(["brew", "tap", "hexaquarks/tap"], check=True)
@@ -58,7 +65,11 @@ def install(version, method):
         subprocess.run(["brew", "install", FORMULA_NAME], check=True)
 
     subprocess.run(["brew", "missing", FORMULA_NAME], check=True)
-    smoke(installed_binary(), version)
+    renderer = linked_binary("mupdf-tools", "mutool")
+    subprocess.run([renderer, "-v"], check=True)
+    if sys.platform == "linux":
+        subprocess.run(["brew", "list", "--versions", "dbus"], check=True)
+    smoke(linked_binary(FORMULA_NAME, "didakt"), version)
 
 
 if __name__ == "__main__":
