@@ -9,7 +9,8 @@ github-build-setup = "../build-setup.yml"
 pr-run-mode = "plan"
 # Preserve the reviewed release description in a pre-existing draft.
 create-release = false
-installers = ["shell"]
+installers = ["shell", "homebrew"]
+tap = "hexaquarks/homebrew-tap"
 publish-jobs = ["./publish-crate"]
 local-artifacts-jobs = ["./validate-release"]
 targets = [
@@ -34,3 +35,6 @@ contents = "read"
 [dist.dependencies.apt]
 libdbus-1-dev = "*"
 pkg-config = "*"
+
+[dist.dependencies.homebrew]
+mupdf-tools = { stage = ["run"] }
