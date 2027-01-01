@@ -1,0 +1,13 @@
+name: Review changed
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Recheck the current reviews from the default branch.'

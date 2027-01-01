@@ -1,0 +1,34 @@
+name: Evaluate pull requests
+
+on:
+  workflow_run:
+    workflows: [Release, Tests, Website, Windows tests, Review changed]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  evaluate:
+    if: >-
+      github.repository == 'hexaquarks/didakt' &&
+      (github.event.workflow_run.event == 'pull_request' ||
+       github.event.workflow_run.event == 'pull_request_review')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: merge-policy-${{ github.event.workflow_run.head_sha }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Evaluate using only the default branch policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in policy.py dependencies.py; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/hexaquarks/didakt/contents/.github/merge/$file?ref=$GITHUB_SHA" > "$file"
+          done
+          python3 -B policy.py
