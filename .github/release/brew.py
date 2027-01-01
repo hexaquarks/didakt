@@ -1,50 +1,40 @@
 """Install through Homebrew using a fresh public tap on a disposable runner."""
 
-import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
-from public import RELEASES, fetch
 from smoke import smoke
-from tap import FORMULA, VERSION, check, number
+from tap import FORMULA, VERSION, check, git, number
 
 FORMULA_NAME = "hexaquarks/tap/didakt"
 
 
-def previous_version(version):
-    releases = json.loads(fetch(f"{RELEASES}?per_page=100"))
-    versions = [
-        item["tag_name"][1:] for item in releases
-        if not item["draft"] and not item["prerelease"]
-        and re.fullmatch(r"v\d+\.\d+\.\d+", item["tag_name"])
-    ]
-    return max((v for v in versions if number(v) < number(version)), key=number)
+def previous_formula(tap, version):
+    # Overlapping GitHub releases may never have been available through Homebrew.
+    history = git("-C", tap, "log", "--first-parent", "--format=%H", "--", FORMULA)
+    for commit in history.splitlines():
+        source = git("-C", tap, "show", f"{commit}:{FORMULA}")
+        previous, = VERSION.findall(source)
+        if number(previous) > number(version):
+            raise ValueError(f"Unexpected newer formula {previous} in tap history")
+        if previous != version:
+            return commit, previous
+
+    raise ValueError("The tap has no earlier Didakt formula to upgrade")
 
 
 def upgrade(tap, version):
-    previous = previous_version(version)
-    git = ["git", "-C", tap]
-    history = subprocess.check_output(
-        [*git, "log", "--format=%H", "-S", f'version "{previous}"', "--", FORMULA],
-        text=True,
-    )
-    for commit in history.splitlines():
-        source = subprocess.check_output([*git, "show", f"{commit}:{FORMULA}"], text=True)
-        if VERSION.findall(source) == [previous]:
-            break
-    else:
-        raise ValueError(f"Previous release {previous} missing from public tap history")
-
-    subprocess.run([*git, "checkout", "--detach", commit], check=True)
+    commit, previous = previous_formula(tap, version)
+    checkout = ["git", "-C", tap, "checkout"]
+    subprocess.run([*checkout, "--detach", commit], check=True)
     subprocess.run(["brew", "install", FORMULA_NAME], check=True)
     binary = installed_binary()
     if subprocess.check_output([binary, "--version"], text=True).strip() != f"didakt {previous}":
         raise ValueError(f"Expected to upgrade from {previous}")
 
-    subprocess.run([*git, "checkout", "main"], check=True)
+    subprocess.run([*checkout, "main"], check=True)
     subprocess.run(["brew", "upgrade", FORMULA_NAME], check=True)
 
 

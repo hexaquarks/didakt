@@ -157,12 +157,18 @@ class PublicTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.available("0.5.1")
 
-    @patch("brew.fetch")
-    def test_previous_stable_ignores_drafts_and_prereleases(self, fetch):
-        fetch.return_value = json.dumps([
-            {"tag_name": "v0.4.9", "draft": False, "prerelease": False},
-            {"tag_name": "v0.4.10", "draft": False, "prerelease": False},
-            {"tag_name": "v0.5.0", "draft": True, "prerelease": False},
-            {"tag_name": "v0.5.1", "draft": False, "prerelease": True},
-        ])
-        self.assertEqual(brew.previous_version("0.5.2"), "0.4.10")
+    @patch("brew.git")
+    def test_upgrade_uses_last_version_actually_in_the_tap(self, git):
+        git.side_effect = [
+            "current\ninitial\nprevious",
+            formula("0.5.3"),
+            formula("0.5.3"),
+            formula("0.5.1"),
+        ]
+        self.assertEqual(brew.previous_formula("tap", "0.5.3"), ("previous", "0.5.1"))
+
+    @patch("brew.git")
+    def test_missing_upgrade_baseline_fails(self, git):
+        git.side_effect = ["current", formula("0.5.3")]
+        with self.assertRaisesRegex(ValueError, "no earlier"):
+            brew.previous_formula("tap", "0.5.3")

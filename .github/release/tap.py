@@ -104,7 +104,7 @@ def propose(version, content):
 
 
 def require_merge(directory):
-    commit = git("-C", directory, "log", "-1", "--format=%H", "--", FORMULA)
+    commit = git("-C", directory, "log", "--first-parent", "-1", "--format=%H", "--", FORMULA)
     pulls = json.loads(fetch(f"https://api.github.com/repos/{TAP}/commits/{commit}/pulls"))
     for pull in pulls:
         if (
