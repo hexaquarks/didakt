@@ -150,7 +150,7 @@ class Screen:
             for row in self.capture(styles=True).splitlines():
                 header = SGR.sub("", row)
                 if "AI Chat  |  Notes" in header and is_bold(row, "Notes"):
-                    assert "Ctrl-x m" not in header, header
+                    assert "Ctrl+x m" not in header, header
                     return
 
             time.sleep(POLL_INTERVAL)
@@ -321,7 +321,7 @@ def test_mode_header_clicks_keep_drafts_in_short_layout(runner, directory):
         screen.paste(CHAT_DRAFT)
         screen.resize(30, 8)
         chat = screen.expect("AI Chat  |  Notes", CHAT_DRAFT)
-        assert "Ctrl-x m" not in chat, chat
+        assert "Ctrl+x m" not in chat, chat
 
         screen.click("Notes")
         screen.expect("AI Chat  |  Notes")

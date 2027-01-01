@@ -17,7 +17,7 @@ use crate::workspace::{
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
         EDITOR_ACTIONS_HINT, EXPORT_HINT, EXPORT_KEY, KEYBINDINGS_KEY, OPEN_NOTEBOOK_HINT,
-        OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY, SETTINGS_KEY,
+        OPEN_QUEUE_HINT, PrefixKey, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     reader::Recovery,
     sidebar::Destination,
@@ -38,7 +38,6 @@ const COMPACT_FOOTER_COLUMNS: usize = 36;
 const MIN_PANE_ROWS: u16 = 2;
 // Keep the mode tabs, input and model or Vim status above the keys.
 const MIN_SIDE_ROWS: u16 = 3;
-const EDITOR_NAVIGATION_WIDTH: usize = "Ctrl-x a Actions Esc Back Ctrl-x p PDF ".len();
 const SAVED_SCOPE_ROWS: u16 = 3;
 const PAPER_LIST_FOOTER_ROWS: usize = 2;
 const READER_FEEDBACK_ROWS: usize = 2;
@@ -1242,12 +1241,13 @@ fn workspace_feedback(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 
     if workspace.notebook.appended.is_some() {
+        let notebook_hint = workspace.active_prefix().expand(OPEN_NOTEBOOK_HINT);
         footer.shortcut(
             StatusCommand::OpenNotebook,
             if workspace.direct_notebook_shortcut() {
                 "o"
             } else {
-                OPEN_NOTEBOOK_HINT
+                &notebook_hint
             },
             "Open notebook",
         );
@@ -1285,6 +1285,10 @@ fn route_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 }
 
+fn editor_navigation_width(prefix: PrefixKey) -> usize {
+    Line::raw(prefix.expand("prefix+a Actions Esc Back prefix+p PDF ")).width()
+}
+
 fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     if workspace.can_retry_saved_library() && !layout.tree.is_empty() {
         let mut retry = PaneFooter::new(layout.tree.width, 1);
@@ -1298,7 +1302,7 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let side = if pdf.is_empty() && !workspace.showing_citations() {
         // Give the standalone editor's navigation and save status priority over padding.
         let status = editor_save_width(workspace).max("Saved".len());
-        let minimum = (EDITOR_NAVIGATION_WIDTH + status) as u16;
+        let minimum = (editor_navigation_width(workspace.active_prefix()) + status) as u16;
         let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
         editor.inner(Margin::new(inset, 0))
     } else {
@@ -1555,9 +1559,12 @@ fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
 }
 
 fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: bool) {
+    let prefix = workspace.active_prefix();
+    let chat = prefix.expand("prefix+1");
+    let explain = prefix.expand("prefix+e");
     let suggestions = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
     if suggestions && workspace.focus.get() == Focus::Assistant {
-        suggestion_controls(footer, standalone);
+        suggestion_controls(footer, standalone, prefix);
         return;
     }
 
@@ -1571,17 +1578,21 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
 
     let extra = if workspace.notes.visible {
         if let Some((key, hint, label)) = workspace.notes.save_action() {
-            footer.shortcut(StatusCommand::EditorControl(key), hint, label);
+            footer.shortcut(
+                StatusCommand::EditorControl(key),
+                &prefix.expand(hint),
+                label,
+            );
         }
         None
     } else if suggestions {
-        Some((StatusCommand::Prefix('1'), "Ctrl-x 1", "Chat"))
+        Some((StatusCommand::Prefix('1'), chat.as_str(), "Chat"))
     } else if workspace.assistant.can_submit_draft() {
         Some((StatusCommand::SubmitChat, "Enter", "Send"))
     } else {
         (!workspace.assistant.is_pending()).then_some((
             StatusCommand::EditorControl('e'),
-            "Ctrl-x e",
+            explain.as_str(),
             "Explain",
         ))
     };
@@ -1590,15 +1601,19 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
         let mut reserved = editor_save_width(workspace);
         if workspace.notes.visible
             && workspace.notes.save_status().is_some()
-            && !footer.fits_width(EDITOR_NAVIGATION_WIDTH + reserved)
+            && !footer.fits_width(editor_navigation_width(prefix) + reserved)
         {
             reserved = 0;
         }
-        standalone_editor_controls(footer, escape, extra, reserved);
+        standalone_editor_controls(footer, escape, extra, reserved, prefix);
         return;
     }
 
-    footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
+    footer.shortcut(
+        StatusCommand::Actions,
+        &prefix.expand(EDITOR_ACTIONS_HINT),
+        "Actions",
+    );
     // Back already lives below the PDF. Show Escape here when the editor handles it first.
     let command = StatusCommand::Key(KeyCode::Esc);
     if let Some(label) = escape {
@@ -1610,11 +1625,11 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     }
 }
 
-fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
+fn suggestion_controls(footer: &mut PaneFooter, standalone: bool, prefix: PrefixKey) {
     let dismiss = StatusCommand::Key(KeyCode::Esc);
     let select = StatusCommand::SubmitChat;
     let bindings = [("Enter", "Select"), ("Esc", "Dismiss")];
-    let pdf = standalone.then(|| theme::shortcuts(&[("Ctrl-x p", "PDF")]));
+    let pdf = standalone.then(|| theme::shortcuts(&[(&prefix.expand("prefix+p"), "PDF")]));
     let mut required = theme::shortcuts(&bindings).width() + footer.gap + "Actions".len();
     if let Some(pdf) = &pdf {
         required += footer.gap + pdf.width();
@@ -1648,7 +1663,11 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
             footer.link(StatusCommand::FocusPdf, "PDF");
         }
     }
-    footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
+    footer.shortcut(
+        StatusCommand::Actions,
+        &prefix.expand(EDITOR_ACTIONS_HINT),
+        "Actions",
+    );
 }
 
 fn editor_save_width(workspace: &Workspace) -> usize {
@@ -1673,12 +1692,15 @@ fn standalone_editor_controls(
     escape: Option<&str>,
     extra: Option<(StatusCommand, &str, &str)>,
     save_width: usize,
+    prefix: PrefixKey,
 ) {
+    let actions_hint = prefix.expand(EDITOR_ACTIONS_HINT);
+    let pdf_hint = prefix.expand("prefix+p");
     let back = StatusCommand::Key(KeyCode::Esc);
     let navigation = [
-        Some((StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions")),
+        Some((StatusCommand::Actions, actions_hint.as_str(), "Actions")),
         escape.map(|label| (back, "Esc", label)),
-        Some((StatusCommand::FocusPdf, "Ctrl-x p", "PDF")),
+        Some((StatusCommand::FocusPdf, pdf_hint.as_str(), "PDF")),
     ];
     let bindings = navigation
         .into_iter()
@@ -1697,9 +1719,9 @@ fn standalone_editor_controls(
     }
 
     footer.gap = 1;
-    let actions = compact_shortcut(EDITOR_ACTIONS_HINT, "Actions", theme::muted());
+    let actions = compact_shortcut(&actions_hint, "Actions", theme::muted());
     let escape = escape.map(|label| compact_shortcut("Esc", label, theme::muted()));
-    let pdf = compact_shortcut("Ctrl-x p", "PDF", theme::muted());
+    let pdf = compact_shortcut(&pdf_hint, "PDF", theme::muted());
 
     let escape_width = escape.as_ref().map_or(0, |line| line.width() + footer.gap);
     let reserved = escape_width + pdf.width() + footer.gap + status_width(footer.gap);
@@ -1833,7 +1855,7 @@ impl GlobalStatus {
         let indicator_width = indicator.as_ref().map_or(0, Span::width);
         let width = width - indicator_width;
 
-        let prefix = Prefix::LABEL;
+        let prefix = workspace.active_prefix().label();
         let tree_key = format!("{prefix} t");
         let tree_label = if layout.tree.is_empty() {
             "Show tree"
@@ -1841,7 +1863,7 @@ impl GlobalStatus {
             "Hide tree"
         };
         let tree = theme::shortcuts(&[(&tree_key, tree_label)]);
-        let controls = Self::right_controls(area, width, tree.width());
+        let controls = Self::right_controls(area, width, tree.width(), &prefix);
 
         let tree_width = if tree.width() + CONTROL_GAP <= width - usize::from(controls.area.width) {
             tree.width() as u16
@@ -1863,8 +1885,7 @@ impl GlobalStatus {
         }
     }
 
-    fn right_controls(area: Rect, width: usize, tree_width: usize) -> PaneFooter {
-        let prefix = Prefix::LABEL;
+    fn right_controls(area: Rect, width: usize, tree_width: usize, prefix: &str) -> PaneFooter {
         let settings_key = format!("{prefix} {SETTINGS_KEY}");
         let keybindings_key = format!("{prefix} {KEYBINDINGS_KEY}");
         let settings = theme::shortcuts(&[(&settings_key, "Settings")]);

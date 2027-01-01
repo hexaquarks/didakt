@@ -272,8 +272,8 @@ test('keyboard commands stay within the playground and respect edits', async ({ 
     await expect(notes).toBeFocused();
     await notes.fill('a square y b // s?');
     await notes.press('End');
-    await notes.pressSequentially(' Ctrl-x n');
-    await expect(notes).toHaveValue('a square y b // s? Ctrl-x n');
+    await notes.pressSequentially(' Ctrl+x n');
+    await expect(notes).toHaveValue('a square y b // s? Ctrl+x n');
     await expect(page.getByRole('dialog')).toBeHidden();
     await prefix(page, 'p');
     await page.keyboard.press('PageDown');
@@ -436,12 +436,14 @@ test('playground keys filter by action or sequence and recover from no matches',
     await search.fill('toolbar');
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Focus the PDF toolbar')).toBeVisible();
-    await search.fill('prefix 0');
+    await search.fill('Ctrl+x 0');
     await expect(dialog.getByText('Show or hide reader sidebar')).toBeVisible();
     await search.fill('missing command');
     await expect(dialog.getByText('No matching shortcuts')).toBeVisible();
+    await search.fill('ctrl+x browse');
+    await expect(dialog.getByText('Ctrl+x n')).toBeVisible();
     await search.fill('ctrl-x browse');
-    await expect(dialog.getByText('Ctrl-x n')).toBeVisible();
+    await expect(dialog.getByText('Ctrl+x n')).toBeVisible();
     await button(dialog, 'Close dialog').click();
     await expect(search).toBeHidden();
 });

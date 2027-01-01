@@ -53,18 +53,25 @@ impl Workspace {
                     notes.editor.vim_escape_label().unwrap_or("Back"),
                 );
                 if let Some((key, hint, label)) = notes.editor.save_action() {
-                    footer.shortcut(StatusCommand::Prefix(key), hint, label);
+                    footer.shortcut(
+                        StatusCommand::Prefix(key),
+                        &self.active_prefix().expand(hint),
+                        label,
+                    );
                 }
                 if let Some(status) = notes.editor.save_status() {
                     footer.push(Line::styled(status, theme::muted()), None);
                 }
                 if notes.editor.link_paper().is_some() {
                     footer.push(
-                        theme::shortcuts(&[("Ctrl-x i", "Insert source")]),
+                        theme::shortcuts(&[(
+                            &self.active_prefix().expand("prefix+i"),
+                            "Insert source",
+                        )]),
                         Some(StatusCommand::Prefix('i')),
                     );
                     footer.push(
-                        theme::shortcuts(&[("Ctrl-x g", "Sources")]),
+                        theme::shortcuts(&[(&self.active_prefix().expand("prefix+g"), "Sources")]),
                         Some(StatusCommand::Prefix('g')),
                     );
                 }

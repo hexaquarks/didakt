@@ -27,6 +27,7 @@ mod paper_tabs;
 mod pdf_loading;
 mod pdf_loads;
 mod pdf_viewer;
+mod prefix_key;
 mod projects;
 mod provider_catalog;
 mod provider_picker;

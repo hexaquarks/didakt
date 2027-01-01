@@ -325,3 +325,36 @@ fn cite_scrolling_keeps_the_format_and_switching_back_resets_the_view() {
     assert_eq!(dialog.selected, CitationStyle::ALL.len() - 1);
     assert_eq!(dialog.start.get(), 0);
 }
+
+#[test]
+fn selection_prefix_takes_priority_over_citation_actions() {
+    for key in [
+        KeyCode::Char('y').into(),
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::CONTROL),
+    ] {
+        let mut workspace = Workspace::default();
+        workspace.editor_settings.prefix_key = super::super::keybindings::PrefixKey::record(key);
+        workspace.paper_information = Some(
+            super::super::paper_information::Dialog::with_availability(&paper(), "PDF available"),
+        );
+        let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let _ = workspace.handle_key(key);
+        let _ = workspace.handle_key(KeyCode::Char('v').into());
+        assert!(workspace.cite.is_none());
+        assert!(
+            workspace
+                .paper_information
+                .as_ref()
+                .unwrap()
+                .selection
+                .active
+        );
+
+        workspace.open_citation(&paper());
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let _ = workspace.handle_key(key);
+        let _ = workspace.handle_key(KeyCode::Char('v').into());
+        assert!(workspace.cite.as_ref().unwrap().selection.active);
+    }
+}

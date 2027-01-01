@@ -475,6 +475,10 @@ impl Discovery {
         self.restore_scope(initial);
     }
 
+    pub(super) fn editing_input(&self) -> bool {
+        self.input.is_some()
+    }
+
     fn draft_mut(&mut self) -> Option<&mut String> {
         match self.input.as_mut()? {
             Input::Filter { draft, .. } | Input::Search(draft) => Some(draft),

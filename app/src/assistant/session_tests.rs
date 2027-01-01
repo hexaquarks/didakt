@@ -1122,7 +1122,7 @@ fn transcript_leaves_one_unshaded_row_above_the_composer() {
         assert!(!screen.contains("Advanced"), "{screen}");
         assert!(screen.contains("› Draft"), "{screen}");
         assert!(screen.contains("GPT-6.3 Astra"), "{screen}");
-        for hint in ["prefix+", "Level:", "Ctrl-x e", "Enter", "Ask", "Read"] {
+        for hint in ["prefix+", "Level:", "Ctrl+x e", "Enter", "Ask", "Read"] {
             assert!(!screen.contains(hint), "{width}x{height}: {screen}");
         }
         assert!(
