@@ -22,11 +22,25 @@ permissions:
 jobs:
   website:
     runs-on: ubuntu-24.04
+    outputs:
+      target: ${{ steps.target.outputs.name }}
     defaults:
       run:
         working-directory: website
 
     steps:
+      # GitHub expression comparisons ignore case. Only lowercase main is production.
+      - name: Select the deployment target
+        if: github.event_name == 'push'
+        id: target
+        working-directory: .
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "name=production" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=preview" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -55,8 +69,8 @@ jobs:
       github.ref_protected &&
       github.actor_id == github.repository_owner_id &&
       github.triggering_actor == github.repository_owner &&
-      ((github.ref == 'refs/heads/main' && vars.WEBSITE_PRODUCTION == 'enabled') ||
-       (github.ref != 'refs/heads/main' && vars.WEBSITE_PREVIEWS == 'enabled'))
+      ((needs.website.outputs.target == 'production' && vars.WEBSITE_PRODUCTION == 'enabled') ||
+       (needs.website.outputs.target == 'preview' && vars.WEBSITE_PREVIEWS == 'enabled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -64,7 +78,7 @@ jobs:
       # A slow older test run must not displace a newer pending deployment.
       queue: max
     environment:
-      name: ${{ github.ref == 'refs/heads/main' && 'website-production' || 'website-preview' }}
+      name: website-${{ needs.website.outputs.target }}
       url: ${{ steps.deploy.outputs.url }}
 
     steps:
@@ -88,17 +102,13 @@ jobs:
       - name: Deploy from the repository root using the existing Vercel project settings
         id: deploy
         env:
+          TARGET: ${{ needs.website.outputs.target }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           : "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}" "${VERCEL_TOKEN:?}"
 
-          target=preview
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            target=production
-          fi
-
-          url=$(vercel deploy --environment="$target" \
+          url=$(vercel deploy --environment="$TARGET" \
             --meta githubDeployment=1 --meta "githubCommitRef=$GITHUB_REF_NAME")
           echo "url=$url" >> "$GITHUB_OUTPUT"
