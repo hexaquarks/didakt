@@ -132,3 +132,64 @@ jobs:
           version=$("$binary" --version)
           echo "$version"
           test "$version" = "didakt ${GITHUB_REF_NAME#v}"
+
+  verify-homebrew:
+    needs: verify-download
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Compare the public tap with the verified release
+        run: |
+          api=https://api.github.com/repos
+          curl -fsSL --retry 3 "$api/$GITHUB_REPOSITORY/releases/latest" -o release.json
+          curl -fsSL --retry 3 -H 'Accept: application/vnd.github.raw+json' \
+            "$api/hexaquarks/homebrew-tap/contents/Formula/didakt.rb" -o didakt.rb
+
+          latest=$(jq -er '.tag_name' release.json)
+          if [[ "$latest" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::GitHub Latest is $latest, expected $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+          # Compare the maintained formula as data. Never execute Ruby from the tap.
+          archive_block() {
+            local arch=$1 file="didakt-$2.tar.gz" digest
+            digest=$(jq -er --arg name "$file" '
+              .assets[] | select(.name == $name) | .digest
+              | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash
+            ' release.json)
+
+            echo "on_$arch do"
+            echo "url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$latest/$file\""
+            echo "sha256 \"$digest\""
+            echo 'end'
+          }
+
+          {
+            echo 'class Didakt < Formula'
+            echo "version \"${latest#v}\""
+            echo 'depends_on "mupdf-tools"'
+
+            echo 'on_macos do'
+            archive_block arm aarch64-apple-darwin
+            archive_block intel x86_64-apple-darwin
+            echo 'end'
+
+            echo 'on_linux do'
+            echo 'depends_on "dbus"'
+            archive_block arm aarch64-unknown-linux-gnu
+            archive_block intel x86_64-unknown-linux-gnu
+            echo 'end'
+
+            echo 'def install'
+            echo 'bin.install "didakt"'
+            echo 'end'
+            echo 'end'
+          } > expected
+
+          sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; /^$/d; /^#/d; /^(desc|homepage|license) /d' didakt.rb > actual
+          if ! diff -u expected actual; then
+            echo "::error::Check the Didakt tap update for $latest. Rerun this job after the corrected PR merges."
+            exit 1
+          fi
