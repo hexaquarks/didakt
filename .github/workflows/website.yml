@@ -1,8 +1,10 @@
 name: Website
 
 on:
-  pull_request:
-    paths: &website-paths
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
       - 'website/**'
       - '.github/workflows/website.yml'
       - 'Cargo.toml'
@@ -10,9 +12,6 @@ on:
       - 'app/assets/empty/**'
       - 'data/catalog/**'
       - 'docs/assets/didakt-dark.svg'
-  push:
-    branches: [main]
-    paths: *website-paths
 
 permissions:
   contents: read
