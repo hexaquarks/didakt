@@ -20,28 +20,24 @@ PR = {
     "state": "open",
     "auto_merge": None,
     "draft": False,
-    "mergeable_state": "clean",
+    "node_id": "pull-id",
     "commits": 1,
     "changed_files": 1,
 }
-MESSAGE = """Update packages
-
----
-updated-dependencies:
-- dependency-name: mio
-  dependency-version: 1.2.6
-  dependency-type: direct:production
-  update-type: version-update:semver-patch
-  dependency-group: cargo-minor-and-patch
-...
-
-Signed-off-by: dependabot[bot] <support@github.com>"""
+MEMBER = {
+    "dependencyName": "mio",
+    "dependencyType": "direct:production",
+    "packageEcosystem": "cargo",
+    "dependencyGroup": "cargo-minor-and-patch",
+    "newVersion": "1.2.6",
+    "updateType": "version-update:semver-patch",
+}
 COMMIT = {
     "sha": "head",
     "parents": [{"sha": "base"}],
     "author": BOT,
     "committer": {"id": 19864447},
-    "commit": {"message": MESSAGE, "verification": {"verified": True, "reason": "valid"}},
+    "commit": {"verification": {"verified": True, "reason": "valid"}},
     "files": [{"status": "modified", "filename": "Cargo.lock"}],
 }
 
@@ -77,7 +73,7 @@ def npm(version, digest):
 
 class Dependencies(unittest.TestCase):
     def test_identity_and_files(self):
-        self.assertEqual(deps.identify(PR, COMMIT)[0], "cargo")
+        self.assertEqual(deps.identify(PR, COMMIT), "cargo")
         for change in [
             {"user": dict(BOT, id=1)},
             {"head": dict(PR["head"], repo={"id": 1})},
@@ -102,24 +98,24 @@ class Dependencies(unittest.TestCase):
     def test_cargo(self):
         before = cargo("1.2.5", "a")
         after = cargo("1.2.6", "b")
-        updates = deps.metadata(MESSAGE, "cargo")
+        updates = deps.metadata([MEMBER], "cargo")
         deps.validate_files("cargo", updates, before, after)
         after["Cargo.toml"] += 'other = "1"\n'
         with self.assertRaises(deps.ManualReview):
             deps.validate_files("cargo", updates, before, after)
 
     def test_every_member(self):
-        entry = MESSAGE.split("updated-dependencies:\n")[1].split("...")[0]
-        message = MESSAGE.replace(entry, entry.replace("mio", '"@org/pkg"') + entry.replace("mio", "other"))
-        message = message.replace("cargo-minor-and-patch", "website-minor-and-patch")
-        updates = deps.metadata(message, "npm")
+        npm_member = dict(MEMBER, packageEcosystem="npm_and_yarn", dependencyGroup="website-minor-and-patch")
+        first = dict(npm_member, dependencyName="@org/pkg")
+        second = dict(npm_member, dependencyName="other")
+        updates = deps.metadata([first, second], "npm")
         before = npm("1.2.5", "a")
         after = npm("1.2.6", "b")
         deps.validate_files("npm", updates, before, after)
 
         for name in deps.EXCLUDED:
             with self.assertRaises(deps.ManualReview):
-                deps.metadata(message.replace("other", name), "npm")
+                deps.metadata([first, dict(second, dependencyName=name)], "npm")
         with self.assertRaises(deps.ManualReview):
             deps.validate_files("npm", {"other": updates["other"]}, before, after)
         updates["other"] = ("1.2.6", "version-update:semver-minor")
@@ -143,199 +139,6 @@ class Dependencies(unittest.TestCase):
                     deps.check_version(old, new, kind)
 
 
-class Gate(unittest.TestCase):
-    def setUp(self):
-        self.pr = deepcopy(PR)
-        self.reviews = []
-        self.writes = []
-        self.trigger = {"event": "pull_request", "head_sha": "head", "workflow_id": 454415441, "conclusion": "success"}
-        self.runs = []
-        self.jobs = {}
-        self.active = True
-        self.checks = []
-        self.open_pulls = [self.pr]
-        self.timeline = []
-        self.reads = 0
-        self.swap = None
-        self.files = COMMIT["files"]
-        for name in ("release", "tests", "windows"):
-            workflow_id, expected = policy.WORKFLOWS[name]
-            self.runs.append({
-                **self.trigger,
-                "id": name,
-                "workflow_id": workflow_id,
-                "path": f".github/workflows/{name}.yml",
-                "head_repository": REPO,
-                "head_branch": PR["head"]["ref"],
-                "pull_requests": [{"number": 17, "base": self.pr["base"], "head": self.pr["head"]}],
-                "actor": BOT,
-                "status": "completed",
-                "run_attempt": 1,
-                "run_number": 2,
-            })
-            self.jobs[name] = [{"name": key, "conclusion": "success"} for key in expected]
-
-        self.enterContext(patch.object(policy, "api", self.api))
-        self.enterContext(patch.object(policy, "read_files", side_effect=[cargo("1.2.5", "a"), cargo("1.2.6", "b")]))
-
-    def api(self, route, method="GET", **data):
-        if method != "GET":
-            self.writes.append((route, method, data))
-            return {"merged": True}
-        if route.startswith(policy.OPEN_PULLS):
-            return self.open_pulls
-        if route.startswith("issues/17/timeline"):
-            return self.timeline
-        if route == "pulls/17":
-            self.reads += 1
-            if self.reads == self.swap:
-                return dict(self.pr, head=dict(self.pr["head"], sha="replacement"))
-            return self.pr
-        if route.startswith("pulls/17/reviews?"):
-            return self.reviews
-        if route.startswith("pulls/17/files?"):
-            return self.files
-        if route == "commits/head":
-            return COMMIT
-        if route.startswith("actions/runs?"):
-            return {"workflow_runs": self.runs, "total_count": len(self.runs)}
-        if route.startswith("actions/runs/"):
-            jobs = self.jobs[route.split("/")[2]]
-            return {"jobs": jobs, "total_count": len(jobs)}
-        if route == "rules/branches/main":
-            checks = [{"integration_id": 15368, "context": key} for key in ("plan", policy.GATE)]
-            params = {"strict_required_status_checks_policy": self.active, "required_status_checks": checks}
-            return [{"type": "required_status_checks", "parameters": params}]
-        if route == "commits/main":
-            return {"sha": "base"}
-        if route.startswith("commits/head/check-runs"):
-            return {"total_count": len(self.checks), "check_runs": self.checks}
-        if route.startswith("commits/head/status"):
-            return {"total_count": 1, "statuses": [{"context": policy.GATE, "state": "pending"}]}
-        self.fail(route)
-
-    def manual(self, state):
-        self.writes.clear()
-        policy.evaluate(17, self.trigger, "head")
-        self.assertTrue(all(route == "statuses/head" and method == "POST" for route, method, _ in self.writes))
-        self.assertEqual(self.writes[-1][2]["state"], state)
-
-    def assert_squash(self):
-        policy.evaluate(17, self.trigger, "head")
-        route, method, data = self.writes[-1]
-        self.assertEqual((route, method), ("pulls/17/merge", "PUT"))
-        self.assertEqual(data["sha"], "head")
-        self.assertEqual(data["merge_method"], "squash")
-        self.assertTrue(data["commit_title"].endswith("(#17)"))
-
-    def test_squash(self):
-        self.assert_squash()
-
-    def test_activation(self):
-        self.active = False
-        self.manual("success")
-
-    def test_changed_head(self):
-        self.swap = 3
-        self.manual("success")
-
-    def test_review_lifecycle(self):
-        self.pr["user"] = OTHER
-        self.trigger = {"event": "pull_request_review"}
-        self.manual("failure")
-        self.reviews.append({"user": OWNER, "commit_id": "old", "state": "APPROVED"})
-        self.manual("failure")
-        self.reviews.append({"user": OWNER, "commit_id": "head", "state": "APPROVED"})
-        self.manual("success")
-        self.reviews[-1]["state"] = "DISMISSED"
-        self.manual("failure")
-
-    def test_owner_docs_only(self):
-        self.pr["user"] = OWNER
-        self.files = [{"filename": "docs/help.md"}]
-        self.runs = self.runs[:1]
-        self.manual("success")
-        self.files = [{"filename": "Cargo.lock"}]
-        self.manual("failure")
-
-    def test_spoofed_workflow(self):
-        self.runs[1]["workflow_id"] = 1
-        self.manual("failure")
-
-    def test_skipped_coverage(self):
-        for job in self.jobs["tests"]:
-            if job["name"] == "coverage":
-                job["conclusion"] = "skipped"
-        self.manual("failure")
-
-    def test_conflict(self):
-        self.pr["mergeable_state"] = "dirty"
-        self.manual("success")
-
-    def test_previous_cancelled_run(self):
-        self.runs.append(dict(self.runs[1], run_number=1, conclusion="cancelled"))
-        self.assert_squash()
-
-    def test_reopened(self):
-        self.runs.insert(0, dict(self.runs[1], run_number=1))
-        self.assert_squash()
-
-    def test_current_failure(self):
-        self.runs.append(dict(self.runs[1], run_number=3, conclusion="failure"))
-        self.manual("failure")
-
-    def test_auxiliary_failure(self):
-        self.checks.append({"name": "preview", "conclusion": "failure"})
-        self.manual("failure")
-
-    def test_refresh(self):
-        with patch.dict("os.environ", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event"):
-            with patch.object(Path, "read_text", return_value="{}"), patch.object(policy, "pages") as pages:
-                pages.side_effect = [[PR], [], self.files, [], [PR]]
-                policy.main()
-        self.assertEqual([data["state"] for _, _, data in self.writes], ["pending", "success"])
-
-    def test_shared_head(self):
-        with patch.dict("os.environ", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event"):
-            with patch.object(Path, "read_text", return_value="{}"), patch.object(policy, "pages") as pages:
-                pages.return_value = [PR, dict(PR, number=18, user=OTHER)]
-                policy.main()
-        self.assertEqual([data["state"] for _, _, data in self.writes], ["failure", "failure"])
-
-    def test_head_moves_before_evaluation(self):
-        self.pr["user"] = OWNER
-        self.swap = 1
-        policy.evaluate(17, self.trigger, "head")
-        self.assertEqual(self.writes, [])
-
-    def test_new_shared_head_during_evaluation(self):
-        self.open_pulls.append(dict(PR, number=18, user=OTHER))
-        self.manual("pending")
-
-    def test_wrong_target(self):
-        self.pr["user"] = OWNER
-        self.runs[0]["pull_requests"][0]["base"] = {"ref": "release", "sha": "old"}
-        self.manual("failure")
-
-    def test_fork_retarget(self):
-        fork = dict(PR["head"], repo={"id": 1})
-        pr = dict(PR, head=fork, created_at="2026-01-01")
-        run = {"pull_requests": [], "created_at": "2026-01-02"}
-        self.assertTrue(policy.matches_target(pr, run))
-        self.timeline.append({"event": "base_ref_changed", "created_at": "2026-01-03"})
-        self.assertFalse(policy.matches_target(pr, run))
-
-    def test_permissions(self):
-        workflow = (Path(__file__).parents[1] / "workflows/merge.yml").read_text()
-        for scope in ("checks: read", "actions: read", "statuses: write", "contents: write", "pull-requests: read"):
-            self.assertIn("      " + scope + "\n", workflow)
-        self.assertNotIn("actions/checkout", workflow)
-
-    def test_paths(self):
-        self.assertEqual(policy.required_workflows(["website/package-lock.json"]), {"release", "tests", "website"})
-        self.assertEqual(policy.required_workflows(["Cargo.toml"]), set(policy.WORKFLOWS))
-
-
 class Transport(unittest.TestCase):
     def test_retry_read_only(self):
         failed = subprocess.CompletedProcess([], 1, stderr=b"gh: unavailable (HTTP 503)")
@@ -345,3 +148,105 @@ class Transport(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 policy.api("pulls", "PUT", sha="head")
             self.assertEqual(run.call_count, 3)
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        self.pr = deepcopy(PR)
+        self.reviews = []
+        self.pulls = [self.pr]
+        self.statuses = []
+        self.checks = [{"integration_id": 15368, "context": name} for name in policy.REQUIRED]
+        self.enterContext(patch.object(policy, "api", self.api))
+        self.enterContext(patch.object(policy, "read_files", side_effect=[cargo("1.2.5", "a"), cargo("1.2.6", "b")]))
+        self.run_gh = self.enterContext(patch("subprocess.run"))
+
+    def api(self, route, method="GET", **data):
+        if route == "statuses/head" and method == "POST":
+            self.statuses.append(data["state"])
+            return
+        self.assertEqual(method, "GET")
+        if route.startswith(policy.OPEN_PULLS):
+            return self.pulls
+        if route == "pulls/17":
+            return self.pr
+        if route.startswith("pulls/17/reviews?"):
+            return self.reviews
+        if route == "commits/head":
+            return COMMIT
+        if route == "rules/branches/main":
+            params = {"strict_required_status_checks_policy": True, "required_status_checks": self.checks}
+            return [{"type": "required_status_checks", "parameters": params}]
+        self.fail(route)
+
+    def test_native_enrollment(self):
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses, ["pending", "success"])
+        self.run_gh.assert_called_once()
+        payload = json.loads(self.run_gh.call_args.kwargs["input"])
+        self.assertIn("enablePullRequestAutoMerge", payload["query"])
+        self.assertIn("expectedHeadOid: $head", payload["query"])
+        self.assertIn("mergeMethod: SQUASH", payload["query"])
+        self.assertEqual(payload["variables"]["head"], "head")
+        self.assertTrue(payload["variables"]["title"].endswith("(#17)"))
+
+    def test_plan_alone(self):
+        self.checks = [{"integration_id": 15368, "context": "plan"}]
+        policy.evaluate(self.pr, [MEMBER])
+        self.run_gh.assert_not_called()
+
+    def test_wrong_source(self):
+        self.checks[0]["integration_id"] = 1
+        policy.evaluate(self.pr, [MEMBER])
+        self.run_gh.assert_not_called()
+
+    def test_existing_auto_merge(self):
+        self.pr["auto_merge"] = {"merge_method": "squash", "commit_title": "Old title"}
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses[-1], "failure")
+        self.run_gh.assert_not_called()
+
+    def test_duplicate_head(self):
+        self.pulls.append(dict(PR, number=18))
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses, ["pending"])
+        self.run_gh.assert_not_called()
+
+    def test_manual(self):
+        self.pr["user"] = OWNER
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses[-1], "success")
+
+        self.pr["user"] = OTHER
+        self.pr["head"]["repo"] = {"id": 1}
+        self.reviews.append({"user": OWNER, "commit_id": "old", "state": "APPROVED"})
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses[-1], "failure")
+
+        self.reviews.append({"user": OWNER, "commit_id": "head", "state": "APPROVED"})
+        policy.evaluate(self.pr, [])
+        self.assertEqual(self.statuses[-1], "success")
+        self.reviews[-1]["state"] = "DISMISSED"
+        policy.evaluate(self.pr, [])
+        self.assertEqual(self.statuses[-1], "failure")
+        self.run_gh.assert_not_called()
+
+    def test_updated_head(self):
+        event = json.dumps({"pull_request": PR})
+        self.pr["head"]["sha"] = "replacement"
+        with patch.dict("os.environ", GITHUB_EVENT_PATH="event"), patch.object(Path, "read_text", return_value=event):
+            policy.main()
+        self.assertEqual(self.statuses, [])
+        self.run_gh.assert_not_called()
+
+    def test_missing_metadata_requires_manual_merge(self):
+        policy.evaluate(self.pr, [])
+        self.assertEqual(self.statuses[-1], "failure")
+        self.pr["auto_merge"] = {"merge_method": "squash"}
+        self.reviews.append({"user": OWNER, "commit_id": "head", "state": "APPROVED"})
+        policy.evaluate(self.pr, [])
+        self.assertEqual(self.statuses[-1], "failure")
+        self.pr["auto_merge"] = None
+        policy.evaluate(self.pr, [])
+        self.assertEqual(self.statuses[-1], "success")
+        self.run_gh.assert_not_called()

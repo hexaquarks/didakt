@@ -1,13 +1,7 @@
 name: Windows tests
 
 on:
-  pull_request:
-    paths-ignore:
-      - 'README.md'
-      - 'docs/**/*.md'
-      - 'docs/assets/**'
-      - 'website/**'
-      - '.agents/skills/**/SKILL.md'
+  workflow_call:
   push:
     branches: [main]
     paths-ignore:

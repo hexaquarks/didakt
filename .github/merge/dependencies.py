@@ -43,33 +43,16 @@ def check_version(old, new, kind):
     require(kind == "version-update:semver-" + change)
 
 
-def metadata(message, ecosystem):
-    # Only accept the simple scalar format in Dependabot's signed commit trailer.
-    require(message.count("\n---\nupdated-dependencies:\n") == 1)
-    block = message.split("\n---\nupdated-dependencies:\n")[1]
-    entries, end, signature = block.partition("\n...\n")
-    require(end and signature.strip() == "Signed-off-by: dependabot[bot] <support@github.com>")
-    require(entries.startswith("- dependency-name: "))
-
+def metadata(members, ecosystem):
     updates = {}
-    for entry in entries[2:].split("\n- "):
-        fields = {}
-        for line in entry.split("\n  "):
-            key, separator, value = line.partition(": ")
-            require(separator and key not in fields and "\n" not in value)
-            fields[key] = value
-
-        group = fields.pop("dependency-group", None)
-        require(group is None or group == GROUPS[ecosystem])
-        require(set(fields) == {"dependency-name", "dependency-version", "dependency-type", "update-type"})
-        require(fields["dependency-type"] in {"direct:production", "direct:development"})
-
-        name = fields["dependency-name"]
-        if name.startswith('"'):
-            name = json.loads(name)
-        require(re.fullmatch(r"(?:@[a-z0-9._-]+/)?[a-zA-Z0-9._-]+", name))
+    require(isinstance(members, list) and members)
+    for member in members:
+        name = member["dependencyName"]
         require(name not in EXCLUDED and name not in updates)
-        updates[name] = (fields["dependency-version"], fields["update-type"])
+        require(member["dependencyType"] in {"direct:production", "direct:development"})
+        require(member["dependencyGroup"] in {"", GROUPS[ecosystem]})
+        require(member["packageEcosystem"] == ("cargo" if ecosystem == "cargo" else "npm_and_yarn"))
+        updates[name] = (member["newVersion"], member["updateType"])
 
     return updates
 
@@ -162,4 +145,4 @@ def identify(pr, commit):
     paths = {file["filename"] for file in commit["files"] if file["status"] == "modified"}
     require(len(paths) == pr["changed_files"] == len(commit["files"]))
     require(FILES[ecosystem][0] in paths and paths <= set(FILES[ecosystem]))
-    return ecosystem, metadata(commit["commit"]["message"], ecosystem)
+    return ecosystem
