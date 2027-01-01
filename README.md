@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/hexaquarks/didakt/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/hexaquarks/didakt/tests.yml?branch=main&amp;label=tests" /></a>
   <a href="https://app.codecov.io/gh/hexaquarks/didakt"><img alt="Coverage" src="https://img.shields.io/codecov/c/github/hexaquarks/didakt/main" /></a>
-  <a href="https://github.com/hexaquarks/didakt/releases/tag/v0.5.0"><img alt="Stable release" src="https://img.shields.io/badge/version-0.5.0-blue" /></a>
+  <a href="https://github.com/hexaquarks/didakt/releases/tag/v0.5.1"><img alt="Stable release" src="https://img.shields.io/badge/version-0.5.1-blue" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
 </p>
 
@@ -69,7 +69,7 @@ cargo install didakt
 
 Run `didakt` after installation.
 
-**Prebuilt releases** — [Download for macOS, Linux or Windows x64](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0).
+**Prebuilt releases** — [Download for macOS, Linux or Windows x64](https://github.com/hexaquarks/didakt/releases/tag/v0.5.1).
 
 ### Run from source
 

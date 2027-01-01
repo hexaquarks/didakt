@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "didakt"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "blake3",
  "copilot-sdk",
