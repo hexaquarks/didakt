@@ -1,11 +1,7 @@
 name: Tests
 
 on:
-  pull_request:
-    paths-ignore:
-      - 'README.md'
-      - 'docs/**/*.md'
-      - '.agents/skills/**/SKILL.md'
+  workflow_call:
   push:
     branches: [main]
     paths-ignore:
