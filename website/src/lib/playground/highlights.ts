@@ -7,6 +7,14 @@ export const inks = {
 
 export type Ink = keyof typeof inks;
 
+// Highlight colors are too pale for a thin line on white paper.
+export const underlineInks: Record<Ink, string> = {
+    Yellow: '#cc8e00',
+    Green: '#188a3e',
+    Pink: '#d6286e',
+    Purple: '#7e3ecc'
+};
+
 interface Region {
     left: number;
     top: number;
@@ -28,6 +36,7 @@ export interface Passage {
 
 export interface Annotation extends Passage {
     color: Ink;
+    underline: boolean;
 }
 
 // Like Didakt's PDF annotations, each box is a fraction of a page at any zoom.

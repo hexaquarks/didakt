@@ -175,7 +175,7 @@
 <aside class="drawer" aria-label="Paper navigation" bind:this={panel}>
     <div class="filter">
         {#if annotations}
-            <span class="muted">Highlights</span>
+            <span class="muted">Marked passages</span>
         {:else}
             <span class="accent">/</span>
             <input
@@ -216,7 +216,10 @@
                         onclick={() => jump(index)}
                     >
                         {#if row.color}
-                            <span class="mark" style:background={inks[row.color]}></span>
+                            <span
+                                class={['mark', { underlined: row.underline }]}
+                                style:background={inks[row.color]}
+                            ></span>
                         {:else}
                             <span class="number" aria-hidden="true">{row.number}</span>
                         {/if}
@@ -225,7 +228,7 @@
                     </button>
                 </div>
             {:else}
-                <p class="muted" role="status">{annotations ? 'No highlights' : 'No matching sections'}</p>
+                <p class="muted" role="status">{annotations ? 'No annotations' : 'No matching sections'}</p>
             {/each}
         </div>
     </div>
@@ -347,6 +350,10 @@
         width: 0.7em;
         height: 0.7em;
         flex: none;
+    }
+
+    .mark.underlined {
+        height: 2px;
     }
 
     .title {

@@ -45,6 +45,7 @@ pub(crate) struct SavedHighlight {
     pub(crate) id: HighlightId,
     pub(crate) page: usize,
     pub(crate) color: Ink,
+    pub(crate) underline: bool,
 }
 
 impl SavedHighlight {
@@ -531,11 +532,12 @@ impl PageGraphics {
 
     pub(crate) fn saved_highlights(&self) -> impl Iterator<Item = SavedHighlight> + '_ {
         (0..self.highlight_count()).map(|index| {
-            let (pages, color) = self.annotations.destination(index).unwrap();
+            let (pages, pen) = self.annotations.destination(index).unwrap();
             SavedHighlight {
                 id: HighlightId(Arc::new(pages.clone())),
                 page: *pages.first_key_value().unwrap().0,
-                color,
+                color: pen.color,
+                underline: pen.underline,
             }
         })
     }
@@ -1737,9 +1739,12 @@ impl PageGraphics {
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
 
         // Notebook citations share this renderer but have no reader annotation key.
-        let saved = match key.annotations {
-            Some(_) => self.annotations.lines(key.page),
-            None => Vec::new(),
+        let (saved, underlines) = match key.annotations {
+            Some(_) => (
+                self.annotations.lines(key.page),
+                self.annotations.underlines(key.page),
+            ),
+            None => Default::default(),
         };
         let outline = key
             .annotations
@@ -1750,6 +1755,7 @@ impl PageGraphics {
             link: key.link.map(|index| document.links(key.page)[index].source),
             outline,
             saved,
+            underlines,
             matches,
             selection: self.selection.highlights(key),
         };

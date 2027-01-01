@@ -147,7 +147,7 @@ impl Confirmation {
 
     pub(super) fn remove_highlight(paper: PaperId, highlight: HighlightId) -> Self {
         Self {
-            message: "Remove the selected highlight from this paper?".into(),
+            message: "Remove the selected annotation from this paper?".into(),
             action: ConfirmedAction::RemoveHighlight(paper, highlight),
             submit_focused: Cell::default(),
             scroll: 0,
@@ -156,9 +156,9 @@ impl Confirmation {
 
     pub(super) fn clear_highlights(id: PaperId, count: usize) -> Self {
         let noun = if count == 1 {
-            "highlight"
+            "annotation"
         } else {
-            "highlights"
+            "annotations"
         };
         Self {
             message: format!("Clear {count} {noun} from this paper?"),
@@ -212,8 +212,8 @@ impl Confirmation {
 
     fn labels(&self) -> (&'static str, &'static str) {
         match self.action {
-            ConfirmedAction::RemoveHighlight(..) => (" Remove highlight? ", "Remove"),
-            ConfirmedAction::ClearHighlights(..) => (" Clear highlights? ", "Clear all"),
+            ConfirmedAction::RemoveHighlight(..) => (" Remove annotation? ", "Remove"),
+            ConfirmedAction::ClearHighlights(..) => (" Clear annotations? ", "Clear all"),
             ConfirmedAction::Quit => (" Quit Didakt? ", "Quit & discard"),
             ConfirmedAction::Remove(..) => (" Remove from Library? ", "Remove"),
         }

@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { PDFDocumentProxy } from 'pdfjs-dist';
     import { markMatches } from './find';
-    import { inks, type Annotation } from './highlights';
+    import { inks, underlineInks, type Annotation } from './highlights';
     import { onMount } from 'svelte';
 
     interface Props {
@@ -118,13 +118,13 @@
     {#each annotations as mark}
         {#each mark.fragments.find((part) => part.page === number)?.regions ?? [] as box}
             <span
-                class="highlight"
+                class={mark.underline ? 'underline' : 'highlight'}
                 aria-hidden="true"
-                style:background={inks[mark.color]}
-                style:top={box.top * 100 + '%'}
+                style:background={(mark.underline ? underlineInks : inks)[mark.color]}
+                style:bottom={(1 - box.top - box.height) * 100 + '%'}
                 style:left={box.left * 100 + '%'}
                 style:width={box.width * 100 + '%'}
-                style:height={box.height * 100 + '%'}
+                style:height={box.height * (mark.underline ? 10 : 100) + '%'}
             >
             </span>
         {/each}
@@ -143,11 +143,21 @@
         contain: layout paint;
     }
 
-    .highlight {
+    .highlight,
+    .underline {
         position: absolute;
         pointer-events: none;
-        opacity: 0.6;
         mix-blend-mode: multiply;
+    }
+
+    .highlight {
+        opacity: 0.6;
+    }
+
+    /* Keep key terms visible under a later highlight. */
+    .underline {
+        z-index: 1;
+        min-height: 2px;
     }
 
     .sheet,

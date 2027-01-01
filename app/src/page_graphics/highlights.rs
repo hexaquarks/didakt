@@ -4,6 +4,8 @@ use std::sync::Arc;
 use crate::pdf::search::{PageMatches, Region};
 
 const PIXELS_PER_PADDING_PIXEL: u32 = 800;
+const UNDERLINES_PER_LINE_HEIGHT: u32 = 10;
+const MIN_UNDERLINE_PIXELS: u32 = 2;
 pub(super) const SELECTION: Rgb<u8> = Rgb([154, 201, 255]);
 const AMBER: Rgb<u8> = Rgb([255, 206, 72]);
 const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
@@ -13,6 +15,7 @@ pub(super) struct Marks {
     pub link: Option<Region>,
     pub outline: Vec<Region>,
     pub saved: Vec<(Region, super::Ink)>,
+    pub underlines: Vec<(Region, super::Ink)>,
     pub matches: Option<Arc<PageMatches>>,
     pub selection: Vec<Region>,
 }
@@ -25,6 +28,7 @@ impl Marks {
     ) -> Arc<DynamicImage> {
         if self.link.is_none()
             && self.saved.is_empty()
+            && self.underlines.is_empty()
             && self.matches.is_none()
             && self.selection.is_empty()
         {
@@ -37,6 +41,11 @@ impl Marks {
         // newest color and temporary selections never darken saved passages.
         for (line, color) in &self.saved {
             mark(&mut image, source, *line, Rgb(color.rgb()), false);
+        }
+
+        // Draw underlines last so a later highlight cannot hide a key term.
+        for (line, color) in &self.underlines {
+            underline(&mut image, *line, Rgb(color.underline_rgb()));
         }
 
         if let Some(matches) = &self.matches {
@@ -105,6 +114,21 @@ fn mark(image: &mut RgbImage, source: &DynamicImage, region: Region, tint: Rgb<u
     }
 }
 
+fn underline(image: &mut RgbImage, region: Region, color: Rgb<u8>) {
+    let (left, top, right, bottom) = bounds(image, region);
+    let height = bottom - top;
+    let thickness = (height / UNDERLINES_PER_LINE_HEIGHT)
+        .max(MIN_UNDERLINE_PIXELS)
+        .min(height);
+
+    // Font boxes can overlap the next line. Tint its letters instead of covering them.
+    for y in bottom - thickness..bottom {
+        for x in left..right {
+            image[(x, y)] = tinted(image[(x, y)], color);
+        }
+    }
+}
+
 pub(super) fn tinted(mut pixel: Rgb<u8>, tint: Rgb<u8>) -> Rgb<u8> {
     for (channel, color) in pixel.0.iter_mut().zip(tint.0) {
         *channel = (u16::from(*channel) * u16::from(color) / u16::from(u8::MAX)) as u8;
@@ -152,6 +176,7 @@ mod tests {
             link: None,
             outline: Vec::new(),
             saved: vec![(first, Ink::Pink), (second, Ink::Green)],
+            underlines: Vec::new(),
             matches: None,
             selection: vec![second],
         };
@@ -164,6 +189,48 @@ mod tests {
         assert_eq!(saved.get_pixel(20, 30).to_rgb(), Rgb(Ink::Pink.rgb()));
         assert_eq!(saved.get_pixel(50, 30).to_rgb(), Rgb(Ink::Green.rgb()));
         assert_eq!(source.get_pixel(50, 30).to_rgb(), Rgb([255; 3]));
+    }
+
+    #[test]
+    fn underlines_stay_visible_on_plain_and_highlighted_text() {
+        use crate::page_graphics::Ink;
+
+        let paper = Rgb([255; 3]);
+        let source = Arc::new(DynamicImage::ImageRgb8(RgbImage::from_pixel(
+            100, 100, paper,
+        )));
+        let term = Region {
+            left: 0.1,
+            top: 0.2,
+            right: 0.6,
+            bottom: 0.4,
+        };
+        let passage = Region {
+            left: 0.4,
+            right: 0.8,
+            ..term
+        };
+
+        for ink in Ink::ALL {
+            let marks = Marks {
+                link: None,
+                outline: Vec::new(),
+                saved: vec![(passage, ink)],
+                underlines: vec![(term, ink)],
+                matches: None,
+                selection: Vec::new(),
+            };
+            let painted = marks.paint(&source, None);
+            let (_, _, _, bottom) = pixel_bounds(100, 100, term);
+            let pixel = |x, y| painted.get_pixel(x, y).to_rgb();
+
+            assert_eq!(pixel(20, 30), paper);
+            assert_eq!(pixel(20, bottom - 1), Rgb(ink.underline_rgb()));
+            assert_eq!(pixel(20, bottom), paper);
+            assert_eq!(pixel(50, 30), Rgb(ink.rgb()));
+            assert_ne!(pixel(50, bottom - 1), pixel(50, 30));
+            assert_eq!(pixel(70, bottom - 1), Rgb(ink.rgb()));
+        }
     }
 
     #[test]
