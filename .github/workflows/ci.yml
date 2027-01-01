@@ -19,9 +19,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           COUNT: ${{ github.event.pull_request.changed_files }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files?per_page=100" |
+          pull="repos/$GITHUB_REPOSITORY/pulls/$NUMBER"
+          test "$(gh api "$pull" --jq '.head.sha')" = "$HEAD_SHA"
+          gh api --paginate --slurp "$pull/files?per_page=100" |
             jq -er --argjson count "$COUNT" '
               add | if length != $count or length == 0 then error("Incomplete file list") else . end |
               [.[] | .filename, (.previous_filename // empty)] |
@@ -33,6 +36,7 @@ jobs:
               "windows=\(any(.[]; (docs or startswith("website/") or startswith("docs/assets/")) | not))",
               "website=\(any(.[]; website))"
             ' >> "$GITHUB_OUTPUT"
+          test "$(gh api "$pull" --jq '.head.sha')" = "$HEAD_SHA"
 
   tests:
     needs: paths

@@ -118,6 +118,11 @@ def enable_auto_merge(pr):
     subprocess.run(["gh", "api", "graphql", "--input", "-"], input=payload, text=True, check=True)
 
 
+def valid_request(pr):
+    request = pr["auto_merge"]
+    return request["merge_method"] == "squash" and request["commit_title"] == squash_title(pr) and protected()
+
+
 def evaluate(pr, members):
     number = pr["number"]
     sha = pr["head"]["sha"]
@@ -138,14 +143,15 @@ def evaluate(pr, members):
     matches = [item["number"] for item in pages(OPEN_PULLS) if item["head"]["sha"] == sha]
     if matches != [number] or review_state(pr) != review:
         return
-    if automatic and pr["auto_merge"] is not None:
-        request = pr["auto_merge"]
-        if request["merge_method"] != "squash" or request["commit_title"] != squash_title(pr):
-            report(sha, "failure", "Disable the previous auto-merge request")
-            return
 
-    if automatic and pr["auto_merge"] is None and protected():
-        enable_auto_merge(pr)
+    if automatic:
+        request = pr["auto_merge"]
+        if request is None:
+            if protected():
+                enable_auto_merge(pr)
+        elif not valid_request(pr):
+            report(sha, "failure", "Check required protections and disable the previous auto-merge request")
+            return
 
     report(sha, "success", "Dependency or review policy passed. GitHub checks CI separately.")
 
@@ -164,8 +170,15 @@ def main():
 
     # Fork review notifications can omit the PR number. Only refresh manual decisions.
     for pr in pages(OPEN_PULLS):
-        if dependabot(pr["user"]) and review_state(pr) is None:
-            continue
+        if dependabot(pr["user"]):
+            review = review_state(pr)
+            # A review notification cannot establish eligibility for a new head.
+            if pr["auto_merge"] is not None and review in {None, "APPROVED"}:
+                if not valid_request(pr):
+                    report(pr["head"]["sha"], "failure", "Check auto-merge settings and branch protections")
+                continue
+            if review is None:
+                continue
         evaluate(pr, [])
 
 

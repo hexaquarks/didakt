@@ -206,6 +206,24 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.statuses[-1], "failure")
         self.run_gh.assert_not_called()
 
+    def test_existing_request_lost_required_ci(self):
+        self.pr["auto_merge"] = {"merge_method": "squash", "commit_title": policy.squash_title(self.pr)}
+        self.checks = [check for check in self.checks if check["context"] != "Required CI"]
+        policy.evaluate(self.pr, [MEMBER])
+        self.assertEqual(self.statuses[-1], "failure")
+        self.run_gh.assert_not_called()
+
+    def test_refresh_preserves_enrollment_until_dismissal(self):
+        self.pr["auto_merge"] = {"merge_method": "squash", "commit_title": policy.squash_title(self.pr)}
+        self.reviews.append({"user": OWNER, "commit_id": "head", "state": "APPROVED"})
+        with patch.dict("os.environ", GITHUB_EVENT_PATH="event"), patch.object(Path, "read_text", return_value="{}"):
+            policy.main()
+            self.assertEqual(self.statuses, [])
+            self.reviews[-1]["state"] = "DISMISSED"
+            policy.main()
+        self.assertEqual(self.statuses[-1], "failure")
+        self.run_gh.assert_not_called()
+
     def test_duplicate_head(self):
         self.pulls.append(dict(PR, number=18))
         policy.evaluate(self.pr, [MEMBER])
