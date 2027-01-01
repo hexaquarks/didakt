@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   validate:
+    environment: release-publication
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -33,6 +34,7 @@ jobs:
 
       - name: Validate release workflows
         run: |
+          python3 -B -m unittest discover -s .github/release
           # cargo-dist generates the shell scripts in the release workflow.
           actionlint -shellcheck= .github/workflows/release.yml
           actionlint .github/workflows/validate-release.yml .github/workflows/publish-crate.yml

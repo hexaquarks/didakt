@@ -7,6 +7,8 @@ on:
         required: true
         type: string
     secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: false
       CARGO_REGISTRY_TOKEN:
         required: true
 
@@ -18,6 +20,8 @@ jobs:
     if: >-
       github.event_name == 'push' && github.repository == 'hexaquarks/didakt' &&
       startsWith(github.ref, 'refs/tags/v') && !fromJSON(inputs.plan).announcement_is_prerelease
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: macos-15
     timeout-minutes: 45
     concurrency: crates-io-${{ github.ref }}
@@ -29,6 +33,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Require a matching stable release
+        id: version
         env:
           PLAN_TAG: ${{ fromJSON(inputs.plan).announcement_tag }}
         run: |
@@ -40,6 +45,8 @@ jobs:
           fi
           test "$GITHUB_REF" = "refs/tags/v$version"
           test "$PLAN_TAG" = "v$version"
+          VERSION="$version" python3 -B .github/release/public.py latest
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Check whether this exact archive is already on crates.io
@@ -76,8 +83,120 @@ jobs:
           : "${CARGO_REGISTRY_TOKEN:?Set the release publishing token}"
           cargo publish --locked
 
-      - name: Verify the default registry installation
+  archives:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            file: didakt-aarch64-apple-darwin.tar.gz
+          - runner: macos-15-intel
+            file: didakt-x86_64-apple-darwin.tar.gz
+          - runner: ubuntu-24.04
+            file: didakt-x86_64-unknown-linux-gnu.tar.gz
+          - runner: ubuntu-24.04-arm
+            file: didakt-aarch64-unknown-linux-gnu.tar.gz
+          - runner: windows-2025
+            file: didakt-x86_64-pc-windows-msvc.zip
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - if: runner.os == 'macOS'
+        run: brew install mupdf-tools
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mupdf-tools libdbus-1-3
+      - run: python -B .github/release/public.py "${{ matrix.file }}"
+
+  cargo:
+    needs: publish
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/v${{ needs.publish.outputs.version }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: brew install mupdf-tools
+      - name: Install the public tag with its lockfile
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo install --locked --path . --root "$RUNNER_TEMP/source"
+          python3 -B .github/release/smoke.py "$RUNNER_TEMP/source/bin/didakt"
+      - name: Install from the default public registry
         run: |
           cd "$RUNNER_TEMP"
+          python3 -B "$GITHUB_WORKSPACE/.github/release/registry.py"
           cargo install didakt --root "$RUNNER_TEMP/registry"
-          test "$("$RUNNER_TEMP/registry/bin/didakt" --version)" = "didakt $VERSION"
+          python3 -B "$GITHUB_WORKSPACE/.github/release/smoke.py" "$RUNNER_TEMP/registry/bin/didakt"
+
+  tap:
+    needs: [publish, archives]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: didakt-tap
+    environment: homebrew-proposal
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Propose the verified formula for manual review and merge
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: python3 -B .github/release/tap.py
+
+  merged:
+    needs: [publish, tap]
+    name: Approve after the reviewed formula lands on tap main
+    environment: homebrew-merged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify public tap and installation links
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          python3 -B .github/release/tap.py --verify
+          python3 -B .github/release/public.py docs
+
+  homebrew:
+    needs: [publish, merged]
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [fresh, upgrade]
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - env:
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: python3 -B .github/release/brew.py "${{ matrix.method }}"
+
+  verified:
+    if: always() && github.repository == 'hexaquarks/didakt'
+    needs: [publish, archives, cargo, tap, merged, homebrew]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every stable channel before announcement
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
