@@ -493,7 +493,7 @@ impl QueueView {
         let action = match key {
             KeyCode::Enter => Action::Open(id.clone()),
             KeyCode::Char('f') => {
-                Action::Work(QueueJob::Finish(id.clone(), self.active_since(id)?))
+                Action::Work(QueueJob::Finish(id.clone(), Some(self.active_since(id)?)))
             }
             KeyCode::Char(REMOVE_PAPER_KEY) => {
                 Action::Work(QueueJob::Remove(id.clone(), self.active_since(id)?))
