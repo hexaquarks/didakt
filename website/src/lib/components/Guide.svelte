@@ -4,7 +4,7 @@
     interface Props {
         title: string;
         summary: string;
-        chapters: { id: string; title: string }[];
+        chapters: { id: string; title: string; group?: string }[];
         children: Snippet;
     }
 
@@ -58,9 +58,15 @@
     });
 </script>
 
-<div class="guide wrap">
+<div class="guide">
     <nav bind:this={navigation} aria-label="On this page">
+        {#if chapters.length && !chapters[0].group}
+            <span>On this page</span>
+        {/if}
         {#each chapters as chapter}
+            {#if chapter.group}
+                <span>{chapter.group}</span>
+            {/if}
             <a href={'#' + chapter.id} aria-current={active === chapter.id ? 'location' : undefined}>
                 {chapter.title}
             </a>
@@ -76,27 +82,55 @@
 </div>
 
 <style>
+    :global(html:has(.guide)) {
+        --page: #1d2228;
+        --rule: #2c3239;
+        --ink: #f0f4f7;
+        --secondary: #b8c3ce;
+        --tint: #143139;
+    }
+
+    :global(body:has(.guide) .masthead.wrap) {
+        width: 100%;
+        padding: 12px clamp(20px, 3vw, 56px);
+    }
+
+    :global(body:has(.guide) .masthead .brand img) {
+        width: clamp(132px, 13vw, 170px);
+    }
+
     .guide {
+        --body: system-ui, sans-serif;
         display: grid;
-        grid-template-columns: minmax(175px, 1fr) minmax(0, 760px) minmax(0, 0.4fr);
-        gap: clamp(30px, 4vw, 64px);
-        padding-block: clamp(42px, 5.6vw, 82px) 90px;
+        grid-template-columns: clamp(250px, 23vw, 340px) minmax(0, 1fr);
     }
 
     nav {
         position: sticky;
-        top: 35px;
+        top: 18px;
         align-self: start;
         display: grid;
-        padding-top: 8px;
-        max-height: calc(100dvh - 55px);
+        max-height: calc(100dvh - 36px);
+        padding: 32px clamp(20px, 2.2vw, 38px);
         overflow: auto;
-        font: 550 14px/1.4 var(--body);
+        font: 450 15px/1.4 var(--body);
+    }
+
+    nav span {
+        margin: 28px 0 10px;
+        font: 600 12px/1.5 var(--mono);
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        color: #97a7b6;
+    }
+
+    nav span:first-child {
+        margin-top: 0;
     }
 
     nav a {
-        padding: 9px 16px;
-        border-left: 2px solid var(--rule);
+        padding: 7px 12px;
+        border-left: 1px solid var(--rule);
         color: var(--secondary);
         transition:
             color 150ms,
@@ -116,50 +150,65 @@
         border-color: var(--accent);
         color: var(--accent);
         background: var(--tint);
-        font-weight: 700;
+        box-shadow: inset 2px 0 var(--accent);
+        font-weight: 600;
     }
 
     article {
         min-width: 0;
-        color: var(--ink);
-        font-size: clamp(15px, 1.15vw, 16px);
+        padding: 40px clamp(32px, 6vw, 112px) 80px;
+        border-left: 1px solid var(--rule);
+        color: #c3cdd7;
+        font: 400 18px/1.7 var(--body);
         overflow-wrap: anywhere;
     }
 
+    article > :global(*) {
+        max-width: 780px;
+    }
+
     header {
-        margin-bottom: 36px;
+        margin-bottom: 32px;
+    }
+
+    h1,
+    article :global(h2),
+    article :global(h3) {
+        font-family: var(--body);
+        color: var(--ink);
     }
 
     h1 {
-        color: var(--ink);
-        font-size: clamp(31px, 3.95vw, 54px);
-        letter-spacing: -0.045em;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
+        font-size: clamp(38px, 4vw, 54px);
+        letter-spacing: -0.04em;
     }
 
     header p {
         color: var(--secondary);
-        font-size: clamp(16px, 1.45vw, 19px);
-        line-height: 1.4;
+        font-size: 1.1em;
+        line-height: 1.5;
     }
 
     article :global(section) {
-        padding: 36px 0 44px;
+        padding-block: 32px 52px;
         border-top: 1px solid var(--rule);
         scroll-margin-top: 0;
     }
 
     article :global(h2) {
-        margin-bottom: 20px;
-        color: var(--ink);
-        font-size: clamp(23px, 2.3vw, 32px);
+        margin-bottom: 22px;
+        font-size: clamp(29px, 2.6vw, 36px);
     }
 
     article :global(h3) {
-        margin: 27px 0 10px;
-        font: 620 1.11em/1.25 var(--body);
-        color: var(--ink);
+        margin: 36px 0 14px;
+        font: 620 1.28em/1.35 var(--body);
         letter-spacing: -0.012em;
+    }
+
+    article :global(h2 + h3) {
+        margin-top: 0;
     }
 
     article :global(p + p),
@@ -172,7 +221,12 @@
     article :global(p code),
     article :global(li code) {
         font-size: 0.85em;
-        color: var(--lavender);
+        padding: 0.12em 0.35em;
+        border-radius: 4px;
+        background: var(--page);
+        color: #e0e6eb;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
     }
 
     article :global(kbd) {
@@ -213,39 +267,35 @@
         color: var(--ink);
     }
 
-    @media (max-width: 1100px) {
-        .guide {
-            grid-template-columns: minmax(170px, 1fr) minmax(0, 3fr);
-        }
-    }
-
     @media (max-width: 760px) {
         .guide {
-            display: flex;
-            flex-direction: column;
-            gap: 0;
-            padding-block: 30px 48px;
+            display: block;
         }
 
         nav {
             position: static;
             display: flex;
             flex-wrap: wrap;
-            padding: 0;
-            gap: 2px 18px;
-            margin-bottom: 26px;
-            font-size: 16px;
+            gap: 2px 6px;
+            padding: 16px var(--edge);
             max-height: none;
+            border-bottom: 1px solid var(--rule);
+            font-size: 14px;
+        }
+
+        nav span {
+            display: none;
         }
 
         nav a {
-            padding: 6px 0;
+            padding: 7px 8px;
             border: 0;
-            color: var(--accent);
         }
 
-        article :global(section) {
-            padding-block: 30px;
+        article {
+            padding: 26px var(--edge) 48px;
+            border: 0;
+            font-size: 16px;
         }
     }
 </style>
