@@ -22,7 +22,7 @@ use super::keybindings::{
     EDITOR_RECOVERY_HINT, EXPORT_HINT, INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT,
     OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
 };
-use super::library::search::Search;
+use super::{library::search::Search, vim_keys::help_rows};
 
 const HELP_WIDTH: u16 = 96;
 const HELP_HEIGHT: u16 = 37;
@@ -438,6 +438,7 @@ fn keycaps(keys: &str) -> Line<'static> {
 }
 
 pub(super) struct ShortcutHelp {
+    vim: bool,
     query: Search<()>,
     searching: bool,
     scroll: usize,
@@ -446,8 +447,9 @@ pub(super) struct ShortcutHelp {
 }
 
 impl ShortcutHelp {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(vim: bool) -> Self {
         Self {
+            vim,
             query: Search::new(String::new(), ()),
             searching: false,
             scroll: 0,
@@ -479,7 +481,11 @@ impl ShortcutHelp {
         let mut previous_group = "";
         let prefix = format!("{} ", Prefix::LABEL);
 
-        for &(group, shortcut, label) in BINDINGS {
+        let vim_rows = if self.vim { help_rows() } else { Vec::new() };
+        let vim_rows = vim_rows
+            .iter()
+            .map(|(group, keys, label)| (*group, keys.as_str(), *label));
+        for (group, shortcut, label) in vim_rows.chain(BINDINGS.iter().copied()) {
             let keys = shortcut.replace("prefix+", &prefix);
             if !query.is_empty() {
                 let alias = if shortcut == "prefix+?" { "help" } else { "" };
@@ -771,7 +777,7 @@ impl ShortcutHelp {
 
 #[test]
 fn dialog_search_modes() {
-    let mut help = ShortcutHelp::new();
+    let mut help = ShortcutHelp::new(false);
     super::dialog_tests::assert_compact_footer(20, 10, "/  Search", |frame| help.draw(frame));
     help.searching = true;
     super::dialog_tests::assert_compact_footer(26, 12, "Enter  Apply", |frame| help.draw(frame));

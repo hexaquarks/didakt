@@ -3968,6 +3968,7 @@ fn replaced_pdf_text_is_refreshed_by_reopening_from_saved() {
 
 mod history;
 mod saved_range;
+mod vim_keys;
 
 fn activate_viewer(workspace: &mut Workspace) {
     press(workspace, KeyCode::Enter);

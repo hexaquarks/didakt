@@ -50,6 +50,14 @@ impl Pages {
         self.focused && self.drawer.open
     }
 
+    pub(super) fn outline_open(&self) -> bool {
+        self.focused || self.drawer.open
+    }
+
+    pub(super) fn can_focus(&self) -> bool {
+        self.drawer.open || !self.area.is_empty()
+    }
+
     pub(in crate::workspace) fn set_tree_focus(&mut self, focused: bool) {
         self.drawer.set_tree_focus(focused);
     }
@@ -469,9 +477,7 @@ impl Workspace {
         }
 
         if !pages.focused {
-            if key.code == KeyCode::Tab
-                && reader.toolbar_focus.get().is_none()
-                && (pages.drawer.open || !pages.area.is_empty())
+            if key.code == KeyCode::Tab && reader.toolbar_focus.get().is_none() && pages.can_focus()
             {
                 pages.focused = true;
                 return true;

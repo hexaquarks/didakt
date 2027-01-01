@@ -1024,7 +1024,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 fn open_theme_picker(workspace: &mut Workspace) {
     prefix(workspace, 's');
     press(workspace, KeyCode::Tab);
-    for _ in 0..6 {
+    for _ in 0..7 {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Enter);
@@ -1236,7 +1236,7 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     prefix(&mut workspace, 's');
     assert_eq!(text(&draw(&workspace, 80, 24)), initial);
     press(&mut workspace, KeyCode::Enter);
-    for value in ["‹ Off ›", "‹ Fit page ›", "‹ Advanced ›"] {
+    for value in ["‹ Off ›", "‹ Vim ›", "‹ Fit page ›", "‹ Advanced ›"] {
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Right);
         let compact = text(&draw(&workspace, 28, 6));
@@ -1266,7 +1266,7 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     let mut restored = open(profile.path());
     prefix(&mut restored, 's');
     let saved = text(&draw(&restored, 60, 18));
-    for value in ["● Off", "● Fit page", "‹ Advanced ›"] {
+    for value in ["● Off", "● Vim", "● Fit page", "‹ Advanced ›"] {
         assert!(saved.contains(value), "{saved}");
     }
 
@@ -1509,6 +1509,7 @@ fn settings_content_stops_at_the_first_and_last_controls() {
             (KeyCode::Tab, "Input mode"),
             (KeyCode::Char('k'), "Input mode"),
             (KeyCode::Char('j'), "Auto-copy text"),
+            (KeyCode::Char('j'), "Navigation"),
             (KeyCode::Char('j'), "Open PDFs at"),
             (KeyCode::Char('j'), "Chat level"),
             (KeyCode::Left, "Chat level"),
@@ -1624,6 +1625,7 @@ fn settings_marks_only_the_focused_general_row() {
     let desktop = [
         "Input mode",
         "Auto-copy text",
+        "Navigation",
         "Open PDFs at",
         "Chat level",
         "Reader sidebar",
@@ -1633,6 +1635,7 @@ fn settings_marks_only_the_focused_general_row() {
     let compact = [
         "Mode",
         "Auto-copy",
+        "Keys",
         "PDF",
         "Level",
         "Sidebar",

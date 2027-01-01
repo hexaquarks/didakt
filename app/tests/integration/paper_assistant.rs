@@ -282,7 +282,7 @@ fn assistant_shortcuts_use_the_loaded_pdf_and_all_five_skills() {
 fn advance_default(workspace: &mut Workspace) {
     prefix(workspace, 's');
     press(workspace, KeyCode::Enter);
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Right);
@@ -795,6 +795,46 @@ impl AssistantTransport for FixtureTransport {
 
             response.await.unwrap()
         })
+    }
+}
+
+#[test]
+fn vim_navigation_asks_and_selects_an_answer_without_a_mouse() {
+    let profile = tempfile::tempdir().unwrap();
+    let settings = profile
+        .path()
+        .join("library/workspace/editor-settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, r#"{"navigation":"vim"}"#).unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+
+    for key in " aaHow many pages?".chars() {
+        press(&mut workspace, KeyCode::Char(key));
+    }
+    assert!(render(&workspace, 120).contains(" INSERT "));
+    press(&mut workspace, KeyCode::Enter);
+    let request = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert!(request.input.to_string().contains("How many pages?"));
+    request.reply.send(Ok(cited("Three pages.", 1))).unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render(workspace, 120).contains("Three pages.")
+    });
+
+    press(&mut workspace, KeyCode::Esc);
+    for (key, mode) in [
+        (KeyCode::Char('j'), " NORMAL "),
+        (KeyCode::Char('v'), " VISUAL "),
+        (KeyCode::Char('l'), " VISUAL "),
+        (KeyCode::Char('v'), " VISUAL "),
+        (KeyCode::Char('l'), " VISUAL "),
+        (KeyCode::Char('y'), " NORMAL "),
+        (KeyCode::Char('i'), " INSERT "),
+    ] {
+        press(&mut workspace, key);
+        let screen = render(&workspace, 120);
+        assert!(screen.contains(mode), "{key:?}\n{screen}");
     }
 }
 

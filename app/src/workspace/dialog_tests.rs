@@ -102,7 +102,7 @@ fn check_frames(title: &str, key: Option<&str>, draw: impl Fn(&mut Frame)) {
 fn settings_and_help_dialogs() {
     let settings = SettingsDialog::new(Default::default());
     assert_dialog("Settings", "Esc", |frame| settings.draw(frame, None));
-    let help = ShortcutHelp::new();
+    let help = ShortcutHelp::new(false);
     assert_dialog("Keybindings", "Esc", |frame| help.draw(frame));
 }
 

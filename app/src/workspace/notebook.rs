@@ -521,6 +521,13 @@ impl Notebook {
         }
     }
 
+    pub(super) fn vim_idle(&self) -> bool {
+        self.document
+            .as_ref()
+            .and_then(|doc| doc.edit.as_ref())
+            .is_some_and(|editor| editor.escape_label().is_none())
+    }
+
     pub(super) fn vim_inserting(&self) -> bool {
         !self.editor_blocked()
             && self.document.as_ref().is_some_and(|doc| {

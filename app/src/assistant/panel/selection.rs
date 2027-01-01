@@ -473,6 +473,10 @@ impl Assistant {
         }
     }
 
+    pub(crate) fn selecting_text(&self) -> bool {
+        self.selection.borrow().selecting()
+    }
+
     pub(crate) fn chat_selection_key(&mut self, key: KeyEvent) -> SelectionAction {
         let state = self.selection.get_mut();
         state.last_click = None;

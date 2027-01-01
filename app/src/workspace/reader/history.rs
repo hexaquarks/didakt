@@ -194,6 +194,20 @@ impl Reader {
         self.history.leave_pages();
     }
 
+    /// Move between the page thumbnails or outline and the PDF. False at the outer edge.
+    pub(in crate::workspace) fn step_outline(&mut self, right: bool) -> bool {
+        let pages = self.pages.get_mut();
+        if right != pages.focused || !pages.can_focus() {
+            return false;
+        }
+        if right {
+            self.leave_pages();
+        } else {
+            pages.focused = true;
+        }
+        true
+    }
+
     pub(in crate::workspace) fn jump_to_page(&mut self, page: usize, graphics: &mut PageGraphics) {
         self.history.begin(Jump::Link, graphics);
         self.set_page(page, graphics);

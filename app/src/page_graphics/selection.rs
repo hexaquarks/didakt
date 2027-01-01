@@ -143,6 +143,11 @@ pub(super) struct Selection {
     failed_edit: Option<HighlightEdit>,
     follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
+    /// Motions move a one-letter caret instead of extending the range.
+    caret: bool,
+    moving_caret: bool,
+    /// Vertical motions keep whole lines selected.
+    linewise: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,7 +170,7 @@ struct CopyJob {
 }
 
 enum SelectionAction {
-    Extend(KeyCode, ReadingPosition),
+    Extend(KeyCode, ReadingPosition, bool),
     Copy,
     Highlight(HighlightRequest),
 }
@@ -300,6 +305,12 @@ impl Selection {
         }
 
         self.range = range;
+        if self.moving_caret
+            && matches!(request, Request::Extend { .. })
+            && let Some((anchor, head)) = &mut self.range
+        {
+            *anchor = *head;
+        }
         self.word_selected = matches!(request, Request::Word(_)) && range.is_some();
         if self.range.is_none() {
             self.fail("No selectable text");
@@ -740,8 +751,10 @@ impl PageGraphics {
     }
 
     fn passage_action(&self, row: usize) -> Option<PassageAction> {
-        let actions = self.selection.picker_label;
-        let action = actions.lines().nth(row)?;
+        self.named_passage_action(self.selection.picker_label.lines().nth(row)?)
+    }
+
+    fn named_passage_action(&self, action: &str) -> Option<PassageAction> {
         if action == "Remove annotation" {
             return Some(PassageAction::RemoveHighlight);
         }
@@ -1127,7 +1140,8 @@ impl PageGraphics {
             // starts another extraction on the following page.
             while selection.request.is_none() {
                 match selection.actions.pop_front() {
-                    Some(SelectionAction::Extend(key, position)) => {
+                    Some(SelectionAction::Extend(key, position, caret)) => {
+                        selection.moving_caret = caret;
                         selection.move_selection(
                             key,
                             position,
@@ -1250,15 +1264,76 @@ impl PageGraphics {
         self.selection.follow_keyboard = false;
     }
 
+    /// Show a caret at the current Find match, or at the top of the visible page.
+    pub(crate) fn place_caret(
+        &mut self,
+        position: ReadingPosition,
+        found: Option<(usize, Region)>,
+    ) {
+        if self.selection_status().is_some() {
+            return;
+        }
+
+        self.selection.caret = true;
+        if let (Some((page, bounds)), Some(path)) = (found, self.path.clone()) {
+            self.selection.follow_keyboard = true;
+            self.selection
+                .request(&path, Request::Keyboard(page, bounds, KeyCode::Right));
+        } else {
+            self.extend_selection(KeyCode::Right, position);
+        }
+    }
+
+    /// Place a caret, or anchor the selection at the caret already there.
+    pub(crate) fn toggle_caret(
+        &mut self,
+        position: ReadingPosition,
+        found: Option<(usize, Region)>,
+    ) {
+        if self.selection_status().is_some() {
+            self.selection.linewise = false;
+            self.selection.caret = !self.selection.caret;
+        } else {
+            self.place_caret(position, found);
+        }
+    }
+
+    /// Select the whole line at the caret, or at the place a caret would start.
+    pub(crate) fn select_line(
+        &mut self,
+        position: ReadingPosition,
+        found: Option<(usize, Region)>,
+    ) {
+        self.place_caret(position, found);
+        self.selection.caret = true;
+        self.extend_selection(KeyCode::Home, position);
+        self.selection.caret = false;
+        self.selection.linewise = true;
+        self.extend_selection(KeyCode::End, position);
+    }
+
+    pub(crate) fn ask_about_selection(&self) -> Option<PassageAction> {
+        self.named_passage_action("Ask AI chat")
+    }
+
     pub(crate) fn extend_selection(&mut self, key: KeyCode, position: ReadingPosition) {
         self.annotations.focus(None);
         // After Highlight, Shift+Arrow starts a fresh range even on a cold page.
         self.preserve_pending_highlight();
         self.selection.pending_note = false;
         self.selection.follow_keyboard = true;
-        self.selection
-            .actions
-            .push_back(SelectionAction::Extend(key, position));
+        self.selection.actions.push_back(SelectionAction::Extend(
+            key,
+            position,
+            self.selection.caret,
+        ));
+        if self.selection.linewise && matches!(key, KeyCode::Up | KeyCode::Down) {
+            self.selection.actions.push_back(SelectionAction::Extend(
+                KeyCode::End,
+                position,
+                false,
+            ));
+        }
         self.apply_selection_actions();
     }
 
@@ -1283,7 +1358,8 @@ impl PageGraphics {
             match action {
                 SelectionAction::Highlight(request) => self.save_highlight(request),
                 SelectionAction::Copy => self.selection.copy_text(),
-                SelectionAction::Extend(key, position) => {
+                SelectionAction::Extend(key, position, caret) => {
+                    self.selection.moving_caret = caret;
                     self.selection.move_selection(
                         key,
                         position,
@@ -1330,10 +1406,15 @@ impl Selection {
         self.message = None;
         self.copied_until = None;
         if let Some(index) = page.step(head.index, key) {
-            self.range = Some((anchor, Cursor { index, ..head }));
+            let head = Cursor { index, ..head };
+            let anchor = if self.moving_caret { head } else { anchor };
+            self.range = Some((anchor, head));
             self.reveal = Some((head.page, page.region(index)));
         } else {
-            let forward = matches!(key, KeyCode::Right | KeyCode::Down);
+            let forward = matches!(
+                key,
+                KeyCode::Right | KeyCode::Down | KeyCode::Char('w' | 'e')
+            );
             let target = if forward {
                 head.page + 1
             } else {
