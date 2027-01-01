@@ -12,6 +12,7 @@ from pathlib import Path
 from dependencies import FILES, REPOSITORY, ManualReview, dependabot, identify, validate_files
 
 REPO = "hexaquarks/didakt"
+OPEN_PULLS = "pulls?state=open&base=main"
 OWNER = 25794626
 ACTIONS = 15368
 GATE = "Didakt merge policy"
@@ -100,6 +101,26 @@ def required_workflows(paths):
     return required
 
 
+def matches_target(pr, run):
+    associations = run["pull_requests"]
+    if associations:
+        return any(
+            item["number"] == pr["number"]
+            and item["base"]["ref"] == "main"
+            and item["base"]["sha"] == pr["base"]["sha"]
+            and item["head"]["sha"] == pr["head"]["sha"]
+            for item in associations
+        )
+
+    # Fork runs omit PR associations. Require a run created after the latest retarget.
+    if pr["head"]["repo"]["id"] == REPOSITORY or run["created_at"] < pr["created_at"]:
+        return False
+    for item in pages(f"issues/{pr['number']}/timeline"):
+        if item["event"] == "base_ref_changed" and item["created_at"] >= run["created_at"]:
+            return False
+    return True
+
+
 def passing_run(pr, name, run, automatic):
     workflow_id, expected = WORKFLOWS[name]
     head = pr["head"]
@@ -115,10 +136,8 @@ def passing_run(pr, name, run, automatic):
     ):
         return False
 
-    # GitHub omits pull_requests for fork runs.
-    if automatic or head["repo"]["id"] == REPOSITORY:
-        if not any(item["number"] == pr["number"] for item in run["pull_requests"]):
-            return False
+    if not matches_target(pr, run):
+        return False
     if automatic and not dependabot(run["actor"]):
         return False
 
@@ -192,13 +211,20 @@ def report(sha, state, description):
     api(f"statuses/{sha}", "POST", context=GATE, state=state, description=description)
 
 
-def evaluate(number, trigger):
+def unique_head(number, sha):
+    matches = [pr["number"] for pr in pages(OPEN_PULLS) if pr["head"]["sha"] == sha]
+    return matches == [number]
+
+
+def evaluate(number, trigger, expected_sha):
     route = f"pulls/{number}"
     pr = api(route)
     if pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["base"]["repo"]["id"] != REPOSITORY:
         return
 
     sha = pr["head"]["sha"]
+    if sha != expected_sha:
+        return
     report(sha, "pending", "Checking the current head, owner review and CI")
     review = review_state(pr)
     automatic = review in {None, "APPROVED"} and eligible(pr)
@@ -215,7 +241,7 @@ def evaluate(number, trigger):
         return
     if current["base"]["sha"] != pr["base"]["sha"] or current["base"]["ref"] != "main":
         return
-    if review_state(current) != review:
+    if review_state(current) != review or not unique_head(number, sha):
         return
     report(sha, "success", "Review policy and applicable CI passed")
 
@@ -236,6 +262,9 @@ def evaluate(number, trigger):
     if latest["draft"] or latest["auto_merge"] is not None or latest["mergeable_state"] != "clean":
         return
 
+    if not unique_head(number, sha):
+        return
+
     title = f"Update compatible dependencies (#{number})"
     result = api(f"{route}/merge", "PUT", sha=sha, merge_method="squash", commit_title=title, commit_message="")
     if not result["merged"]:
@@ -245,7 +274,7 @@ def evaluate(number, trigger):
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     trigger = event.get("workflow_run", {"event": os.environ["GITHUB_EVENT_NAME"]})
-    pulls = list(pages("pulls?state=open&base=main"))
+    pulls = list(pages(OPEN_PULLS))
     counts = Counter(pr["head"]["sha"] for pr in pulls)
     for pr in pulls:
         sha = pr["head"]["sha"]
@@ -258,7 +287,7 @@ def main():
         if counts[sha] > 1:
             report(sha, "failure", "Multiple pull requests share this head")
             continue
-        evaluate(pr["number"], trigger)
+        evaluate(pr["number"], trigger, sha)
 
 
 if __name__ == "__main__":

@@ -153,6 +153,8 @@ class Gate(unittest.TestCase):
         self.jobs = {}
         self.active = True
         self.checks = []
+        self.open_pulls = [self.pr]
+        self.timeline = []
         self.reads = 0
         self.swap = None
         self.files = COMMIT["files"]
@@ -165,7 +167,7 @@ class Gate(unittest.TestCase):
                 "path": f".github/workflows/{name}.yml",
                 "head_repository": REPO,
                 "head_branch": PR["head"]["ref"],
-                "pull_requests": [{"number": 17}],
+                "pull_requests": [{"number": 17, "base": self.pr["base"], "head": self.pr["head"]}],
                 "actor": BOT,
                 "status": "completed",
                 "run_attempt": 1,
@@ -180,6 +182,10 @@ class Gate(unittest.TestCase):
         if method != "GET":
             self.writes.append((route, method, data))
             return {"merged": True}
+        if route.startswith(policy.OPEN_PULLS):
+            return self.open_pulls
+        if route.startswith("issues/17/timeline"):
+            return self.timeline
         if route == "pulls/17":
             self.reads += 1
             if self.reads == self.swap:
@@ -210,12 +216,12 @@ class Gate(unittest.TestCase):
 
     def manual(self, state):
         self.writes.clear()
-        policy.evaluate(17, self.trigger)
+        policy.evaluate(17, self.trigger, "head")
         self.assertTrue(all(route == "statuses/head" and method == "POST" for route, method, _ in self.writes))
         self.assertEqual(self.writes[-1][2]["state"], state)
 
     def assert_squash(self):
-        policy.evaluate(17, self.trigger)
+        policy.evaluate(17, self.trigger, "head")
         route, method, data = self.writes[-1]
         self.assertEqual((route, method), ("pulls/17/merge", "PUT"))
         self.assertEqual(data["sha"], "head")
@@ -285,7 +291,7 @@ class Gate(unittest.TestCase):
     def test_refresh(self):
         with patch.dict("os.environ", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event"):
             with patch.object(Path, "read_text", return_value="{}"), patch.object(policy, "pages") as pages:
-                pages.side_effect = [[PR], [], self.files, []]
+                pages.side_effect = [[PR], [], self.files, [], [PR]]
                 policy.main()
         self.assertEqual([data["state"] for _, _, data in self.writes], ["pending", "success"])
 
@@ -295,6 +301,29 @@ class Gate(unittest.TestCase):
                 pages.return_value = [PR, dict(PR, number=18, user=OTHER)]
                 policy.main()
         self.assertEqual([data["state"] for _, _, data in self.writes], ["failure", "failure"])
+
+    def test_head_moves_before_evaluation(self):
+        self.pr["user"] = OWNER
+        self.swap = 1
+        policy.evaluate(17, self.trigger, "head")
+        self.assertEqual(self.writes, [])
+
+    def test_new_shared_head_during_evaluation(self):
+        self.open_pulls.append(dict(PR, number=18, user=OTHER))
+        self.manual("pending")
+
+    def test_wrong_target(self):
+        self.pr["user"] = OWNER
+        self.runs[0]["pull_requests"][0]["base"] = {"ref": "release", "sha": "old"}
+        self.manual("failure")
+
+    def test_fork_retarget(self):
+        fork = dict(PR["head"], repo={"id": 1})
+        pr = dict(PR, head=fork, created_at="2026-01-01")
+        run = {"pull_requests": [], "created_at": "2026-01-02"}
+        self.assertTrue(policy.matches_target(pr, run))
+        self.timeline.append({"event": "base_ref_changed", "created_at": "2026-01-03"})
+        self.assertFalse(policy.matches_target(pr, run))
 
     def test_permissions(self):
         workflow = (Path(__file__).parents[1] / "workflows/merge.yml").read_text()
