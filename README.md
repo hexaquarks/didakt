@@ -64,7 +64,7 @@ brew install hexaquarks/tap/didakt
 **Cargo** (included with [Rust](https://rustup.rs/))
 
 ```sh
-cargo install didakt
+cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
 ```
 
 Run `didakt` after installation.

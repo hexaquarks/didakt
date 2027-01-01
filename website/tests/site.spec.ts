@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, button, rendered, selectTool, start } from './fixtures';
 
 async function checkAccessibility(page: Page) {
@@ -171,7 +171,24 @@ test('the playground and install precede the optional walkthrough', async ({ pag
     await expect(page.locator('#walkthrough')).toBeInViewport();
 });
 
+async function expectCommandFits(command: Locator) {
+    const code = command.locator('code');
+    const copy = button(command, 'Copy command');
+
+    await expect(code).toBeInViewport({ ratio: 1 });
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await expect
+        .poll(() => code.evaluate((element) => element.scrollWidth <= element.clientWidth))
+        .toBe(true);
+
+    const codeBounds = (await code.boundingBox())!;
+    const copyBounds = (await copy.boundingBox())!;
+    expect(codeBounds.x + codeBounds.width).toBeLessThanOrEqual(copyBounds.x);
+}
+
 test('installation methods switch on the homepage and link to the guide', async ({ page }) => {
+    const cargoCommand = 'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0';
+
     await page.goto('/#install');
     const install = page.locator('#install');
     await button(install, 'Copy command').click();
@@ -186,8 +203,12 @@ test('installation methods switch on the homepage and link to the guide', async 
     await page.reload();
 
     await button(install, 'Cargo').click();
+    await expect(install.locator('code')).toHaveText(cargoCommand);
+    await expectCommandFits(install.locator('.command'));
+    const guide = install.getByRole('link', { name: 'Installation guide' });
+    await expect(guide).toBeInViewport({ ratio: 1 });
     await button(install, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
+    await expect(page.locator('html')).toHaveAttribute('data-copied', cargoCommand);
     await button(install, 'Download').click();
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
@@ -197,7 +218,7 @@ test('installation methods switch on the homepage and link to the guide', async 
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
 
     await expect(rendered(page, 4)).toContainText('Figure 1');
-    await install.getByRole('link', { name: 'Installation guide' }).click();
+    await guide.click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
     await expect(install.locator('details')).toHaveCount(0);
@@ -215,19 +236,22 @@ test('installation methods switch on the homepage and link to the guide', async 
     );
     await expect(install).toContainText('didakt-x86_64-pc-windows-msvc.zip');
     await expect(install).toContainText('Windows Smart App Control may block the unsigned executable');
+    await expect(install).toContainText('Install Didakt 0.5.0, then run didakt.');
 
     await expect(install.locator('.command code')).toHaveText([
         'brew install hexaquarks/tap/didakt',
-        'cargo install didakt',
+        cargoCommand,
         'git clone https://github.com/hexaquarks/didakt.git',
         'cd didakt',
         'cargo run --locked'
     ]);
 
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
-    await expect(cargo).toBeVisible();
+    await cargo.scrollIntoViewIfNeeded();
+    await expectCommandFits(cargo);
+    await page.locator('html').evaluate((element) => element.removeAttribute('data-copied'));
     await button(cargo, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
+    await expect(page.locator('html')).toHaveAttribute('data-copied', cargoCommand);
 
     await page.goto('/docs/#run-from-source');
     await expect(install.getByRole('heading', { name: 'Run from source' })).toBeInViewport();
