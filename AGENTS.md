@@ -19,9 +19,10 @@ Reuse nearby controls and tests, and keep each change focused.
 | Investigate missing papers | Check the subject in `catalog.rs` and follow the query through `discovery/query.rs` and `discovery/sources.rs`. |
 
 The [website playground](website/DEVELOPMENT.md) simulates the terminal in
-TypeScript. When a change affects a demonstrated workflow, update its examples
-and run the relevant website checks. For example, compare citation output with
-the sample entries in `website/src/lib/playground/citations.ts`.
+TypeScript. Before each release, maintainers review merged changes for
+affected workflows, update the examples and run the relevant website checks.
+For example, they compare citation output with the sample entries in
+`website/src/lib/playground/citations.ts`.
 
 ## Checks
 

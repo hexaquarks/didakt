@@ -11,7 +11,9 @@ on:
       - 'data/catalog/**'
       - 'docs/assets/didakt-dark.svg'
   push:
-    branches: [main]
+    branches:
+      - '**'
+      - '!dependabot/**'
     paths: *website-paths
 
 permissions:
@@ -42,3 +44,61 @@ jobs:
 
       - name: Build and test desktop and phone layouts
         run: npm test
+
+  deploy:
+    needs: website
+    # Only the repository owner's protected branch pushes can use deployment environments.
+    if: >-
+      github.event_name == 'push' &&
+      !github.event.deleted &&
+      github.repository == 'hexaquarks/didakt' &&
+      github.ref_protected &&
+      github.actor_id == github.repository_owner_id &&
+      github.triggering_actor == github.repository_owner &&
+      ((github.ref == 'refs/heads/main' && vars.WEBSITE_PRODUCTION == 'enabled') ||
+       (github.ref != 'refs/heads/main' && vars.WEBSITE_PREVIEWS == 'enabled'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: website-deploy-${{ github.ref }}
+      # A slow older test run must not displace a newer pending deployment.
+      queue: max
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'website-production' || 'website-preview' }}
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: npm install --global --ignore-scripts vercel@69.12.0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Guard against an older run replacing a newer website
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git diff --exit-code --name-only HEAD FETCH_HEAD -- website .github/workflows/website.yml \
+            Cargo.toml LICENSE app/assets/empty data/catalog docs/assets/didakt-dark.svg
+
+      - name: Deploy from the repository root using the existing Vercel project settings
+        id: deploy
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          : "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}" "${VERCEL_TOKEN:?}"
+
+          target=preview
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            target=production
+          fi
+
+          url=$(vercel deploy --environment="$target" \
+            --meta githubDeployment=1 --meta "githubCommitRef=$GITHUB_REF_NAME")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
