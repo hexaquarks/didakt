@@ -225,7 +225,8 @@ impl Workspace {
             .readable_only
             .get_or_insert(!self.editor_settings.include_without_pdf);
 
-        if matches!(self.citations.current().state, State::Initial) {
+        if self.reader_sidebar_visible() && matches!(self.citations.current().state, State::Initial)
+        {
             self.request_citations();
             return true;
         }

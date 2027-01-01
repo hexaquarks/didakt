@@ -1,6 +1,6 @@
 use std::{borrow::Cow, collections::HashSet, iter, sync::LazyLock};
 
-use crate::discovery::Route;
+use crate::provider::Route;
 
 mod browse;
 

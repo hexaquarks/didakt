@@ -868,7 +868,7 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
     graphics.selection.picker = picker;
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
-    assert_eq!(picker.as_size(), ratatui::layout::Size::new(16, 5));
+    assert_eq!(picker.as_size(), ratatui::layout::Size::new(16, 6));
     assert_eq!(graphics.picker_image.as_ref().unwrap().area, picker);
     graphics.flush(&mut Vec::new()).unwrap();
     assert!(graphics.herdr_placements != original);
@@ -2175,7 +2175,7 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
         graphics
             .selection
             .picker_label
-            .starts_with("Highlight\nCopy")
+            .starts_with("Highlight\nUnderline\nCopy")
     );
 
     // The picker can open before the selected raster is ready.
@@ -2579,4 +2579,47 @@ fn fallback_requests_one_redraw_when_pdf_text_arrives() {
         .unwrap();
     assert!(terminal.backend().to_string().contains("An original"));
     assert_eq!(graphics.text_action(), Some("PDF"));
+}
+
+#[test]
+fn reader_sidebar_rescales_the_uploaded_page_until_the_final_width_is_ready() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let original = graphics.displayed.as_ref().unwrap().slices[0].key;
+
+    for (width, sliding) in [(18, true), (14, true), (17, true), (16, false)] {
+        graphics.sidebar_sliding = sliding;
+        let area = Rect { width, ..VIEWPORT };
+        let frame = terminal
+            .draw(|frame| {
+                graphics.draw(frame, area, &pdf.document, home);
+            })
+            .unwrap();
+
+        let page = graphics.displayed.as_ref().unwrap().slices[0];
+        assert_eq!(page.prepared_key, original);
+        assert_eq!(page.key.cells.width, width);
+        let origin = &frame.buffer[area.as_position()];
+        assert!(origin.symbol().contains(&format!("p=1,c={width},")));
+        assert_eq!(origin.underline_color, Color::Rgb(0, 0, 1));
+        assert!(!graphics.prepared.contains(&page.key));
+    }
+
+    let final_area = Rect {
+        width: 16,
+        ..VIEWPORT
+    };
+    settle_viewport(
+        &mut terminal,
+        &mut graphics,
+        &pdf.document,
+        final_area,
+        home,
+    );
+    let page = graphics.displayed.as_ref().unwrap().slices[0];
+    assert_eq!(page.key, page.prepared_key);
+    assert_eq!(page.key.cells.width, final_area.width);
 }

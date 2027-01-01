@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import { type Page } from '@playwright/test';
-import { selectOnlyProvider, test, expect, button, openTree, prefix, rendered, start } from './fixtures';
+import {
+    expectDownloadName,
+    selectOnlyProvider,
+    test,
+    expect,
+    button,
+    openTree,
+    prefix,
+    rendered,
+    start
+} from './fixtures';
 
 async function browse(page: Page) {
     await start(page);
@@ -210,10 +220,11 @@ test('create a project, reject duplicates, add papers and export the whole bibli
     await page.getByRole('textbox', { name: 'Search papers' }).fill('logan');
     await expect(page.locator('.open-paper')).toHaveCount(1);
 
+    const link = page.getByRole('link', { name: 'Export bibliography as BibTeX' });
     const download = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'Export bibliography as BibTeX' }).click();
+    await link.click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe('Water tests.bib');
+    await expectDownloadName(link, file, 'Water tests.bib');
     const bibtex = await readFile(await file.path(), 'utf8');
     expect(bibtex.match(/@article/g)).toHaveLength(2);
     expect(bibtex).toContain('journal.pone.0092895');
@@ -344,7 +355,7 @@ test('Enter exports a project bibliography without opening a paper', async ({ pa
     const download = page.waitForEvent('download', { timeout: 4000 });
     await link.press('Enter');
     const file = await download;
-    expect(file.suggestedFilename()).toBe('Corvid cognition.bib');
+    await expectDownloadName(link, file, 'Corvid cognition.bib');
     const bibtex = await readFile(await file.path(), 'utf8');
     expect(bibtex.match(/@article/g)).toHaveLength(2);
     await expect(page.locator('.open-paper')).toHaveCount(2);

@@ -7,8 +7,7 @@ use super::{
     Deposit, DiscoveryError, INVALID, Page, Paper, PaperId, Repository, Search, date, works,
 };
 use crate::paper::Publication;
-
-const PREPRINTS: &str = "https://www.psyarxiv.org/api/v1/preprints";
+use crate::provider_access::psyarxiv::PREPRINTS;
 
 pub(super) fn url(search: &Search) -> Url {
     let mut url = Url::parse(PREPRINTS).unwrap();
@@ -38,10 +37,6 @@ pub(super) fn url(search: &Search) -> Url {
     }
     drop(pairs);
     url
-}
-
-pub(super) fn version_url(native: &str, version: NonZeroU32) -> Url {
-    Url::parse(&format!("{PREPRINTS}/{native}/versions/{version}")).unwrap()
 }
 
 #[derive(Deserialize)]
@@ -151,18 +146,4 @@ fn deposit(search: &Search, row: Preprint) -> Option<Deposit> {
         pdf_check_failed: false,
     };
     Some(Deposit::new(paper, Some(row.version), Some(file)))
-}
-
-// A listing alone does not establish that this exact version is still public.
-pub(super) fn available(bytes: &[u8], native: &str, version: NonZeroU32, url: &Url) -> bool {
-    let Ok(details) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return false;
-    };
-    details["id"] == native
-        && details["version"] == version.get()
-        && details["state"] == "published"
-        && details["withdrawnAt"].is_null()
-        && details["purgedAt"].is_null()
-        && details["filesAvailable"] == true
-        && details["fileUrl"] == url.path()
 }

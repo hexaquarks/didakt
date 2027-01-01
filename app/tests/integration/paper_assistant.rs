@@ -546,7 +546,7 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
     wait_for_document(&mut workspace);
 
     // Start the request from the inactive Chat pane to check mouse routing.
-    let area = Rect::new(0, 0, 130, 28);
+    let area = Rect::new(0, 0, 176, 28);
     let reader = render_at(&workspace, area.width, area.height);
     let (row, column) = reader
         .lines()

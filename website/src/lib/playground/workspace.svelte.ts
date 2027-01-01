@@ -61,6 +61,8 @@ interface Reading {
     left: number;
     back: Destination[];
     forward: Destination[];
+    sidebarVisible?: boolean;
+    side?: Side;
     drawer?: DrawerTab;
     filter: string;
     folded: string[];
@@ -111,11 +113,12 @@ function firstRead(paper: Paper): Reading {
 
 export class Workspace {
     pane = $state<Pane>('main');
-    side = $state<Side>('AI Chat');
+    defaultTab = $state<Side>();
     screen = $state<Collection | 'reader'>('reader');
     collection = $state<Collection>('Saved papers');
     collectionVisit = $state(0);
     treeHidden = $state(false);
+    sidebarDefault = $state(true);
     thumbnails = $state(true);
     ink = $state<Ink>('Yellow');
     expanded = $state(false);
@@ -214,6 +217,8 @@ export class Workspace {
 
     paper = $derived(paperById(this.activeId));
     reading = $derived(this.readings[this.activeId]);
+    side = $derived<Side>(this.reading.side ?? this.defaultTab ?? 'AI Chat');
+    sidebarVisible = $derived(this.reading.sidebarVisible ?? this.sidebarDefault);
     drawerOpen = $derived(this.screen === 'reader' && this.pane !== 'tree' && !!this.reading.drawer);
     selected = $derived(paperById(this.selectedId));
     project = $derived(this.projects[this.projectIndex]);
@@ -249,6 +254,10 @@ export class Workspace {
             this.treeHidden = false;
         }
 
+        if (pane === 'side' && !this.sidebarVisible) {
+            this.reading.sidebarVisible = true;
+        }
+
         this.pane = pane;
         this.focusChange += 1;
     }
@@ -262,6 +271,33 @@ export class Workspace {
         this.status = message;
         const action = id ? message.split(' — ')[0] : message;
         this.history.unshift(activityEntry(action, id, 0, subject));
+    }
+
+    cycleDefaultTab() {
+        const tabs = [undefined, 'AI Chat', 'Notes', 'Citations'] as const;
+        const index = tabs.indexOf(this.defaultTab);
+        this.defaultTab = tabs[(index + 1) % tabs.length];
+        if (this.defaultTab && this.screen === 'reader') {
+            this.reading.side = this.defaultTab;
+        }
+    }
+
+    openSidebar() {
+        this.showSide(this.defaultTab ?? this.side);
+    }
+
+    toggleSidebarDefault() {
+        this.sidebarDefault = !this.sidebarDefault;
+        for (const reading of Object.values(this.readings)) {
+            delete reading.sidebarVisible;
+        }
+
+        if (this.sidebarDefault && this.defaultTab && this.screen === 'reader') {
+            this.reading.side = this.defaultTab;
+        }
+        if (!this.sidebarDefault && this.pane === 'side') {
+            this.focus('main');
+        }
     }
 
     toggleTree() {
@@ -307,7 +343,7 @@ export class Workspace {
             this.openPaper(this.activeId);
         }
 
-        this.side = side;
+        this.reading.side = side;
         this.focus('side');
     }
 
@@ -324,6 +360,7 @@ export class Workspace {
         this.lastOpened = [id, ...this.lastOpened.filter((paper) => paper !== id)];
         this.undoQueue = undefined;
         if (!this.tabIds.includes(id)) {
+            this.readings[id].side = this.defaultTab ?? this.side;
             this.tabIds.push(id);
         }
 
@@ -336,6 +373,8 @@ export class Workspace {
     }
 
     closeTab(id: string) {
+        delete this.readings[id].sidebarVisible;
+        delete this.readings[id].side;
         const index = this.tabIds.indexOf(id);
         this.tabIds = this.tabIds.filter((tab) => tab !== id);
 

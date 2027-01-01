@@ -1,8 +1,11 @@
 use reqwest::Url;
 use time::{Date, Duration, OffsetDateTime};
 
-pub(super) use crate::discovery::MAX_RESULTS;
-use crate::discovery::{Feed, PublicationWindow, Query, Route};
+pub(super) use crate::search::MAX_RESULTS;
+use crate::{
+    provider::{Feed, Route},
+    search::{PublicationWindow, Query},
+};
 
 pub(crate) const RANKING_SAMPLE_SIZE: usize = 100;
 

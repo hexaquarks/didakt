@@ -1,0 +1,25 @@
+disallowed-types = [
+    { path = "didakt::workspace::Workspace", reason = "Pass data into this module and return a result to Workspace." },
+]
+
+disallowed-methods = [
+    { path = "crossterm::event::read", reason = "Handle the event passed in by the main loop." },
+    { path = "crossterm::event::poll", reason = "Leave polling to the main event loop." },
+    { path = "crossterm::terminal::enable_raw_mode", reason = "Let main own terminal setup and restoration." },
+    { path = "crossterm::terminal::disable_raw_mode", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::init", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::try_init", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::init_with_options", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::try_init_with_options", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::run", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::restore", reason = "Let main own terminal setup and restoration." },
+    { path = "ratatui::try_restore", reason = "Let main own terminal setup and restoration." },
+    { path = "std::process::exit", reason = "Return an error or quit action so main can restore the terminal." },
+]
+
+disallowed-macros = [
+    { path = "std::print", reason = "Return a status or error instead of writing over the terminal UI." },
+    { path = "std::println", reason = "Return a status or error instead of writing over the terminal UI." },
+    { path = "std::eprint", reason = "Return a status or error instead of writing over the terminal UI." },
+    { path = "std::eprintln", reason = "Return a status or error instead of writing over the terminal UI." },
+]

@@ -16,6 +16,8 @@ use ratatui::{
     widgets::{Block, Clear},
 };
 
+// Kitty image cells keep their protocol colors when the theme is applied.
+pub(crate) const KITTY_PLACEHOLDER: char = '\u{10eeee}';
 pub(crate) const BACKDROP_CHANNEL_DIVISOR: u8 = 2;
 
 // Controls use the default palette as their style vocabulary. Resolve it once at

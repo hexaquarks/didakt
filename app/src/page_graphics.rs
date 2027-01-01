@@ -45,6 +45,7 @@ pub(crate) struct SavedHighlight {
     pub(crate) id: HighlightId,
     pub(crate) page: usize,
     pub(crate) color: Ink,
+    pub(crate) underline: bool,
 }
 
 impl SavedHighlight {
@@ -150,6 +151,7 @@ pub struct PageGraphics {
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
     pub(crate) drawer_right: u16,
+    pub(crate) sidebar_sliding: bool,
     painted_area: Rect,
     focused_link: Option<(usize, usize)>,
     annotations: annotations::Annotations,
@@ -228,6 +230,7 @@ impl PageGraphics {
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
             drawer_right: 0,
+            sidebar_sliding: false,
             painted_area: Rect::ZERO,
             focused_link: None,
             annotations: annotations::Annotations::default(),
@@ -529,11 +532,12 @@ impl PageGraphics {
 
     pub(crate) fn saved_highlights(&self) -> impl Iterator<Item = SavedHighlight> + '_ {
         (0..self.highlight_count()).map(|index| {
-            let (pages, color) = self.annotations.destination(index).unwrap();
+            let (pages, pen) = self.annotations.destination(index).unwrap();
             SavedHighlight {
                 id: HighlightId(Arc::new(pages.clone())),
                 page: *pages.first_key_value().unwrap().0,
-                color,
+                color: pen.color,
+                underline: pen.underline,
             }
         })
     }
@@ -1039,7 +1043,10 @@ impl PageGraphics {
         candidates: &[PageKey],
         search: Option<&Search>,
     ) -> GraphicsStatus {
-        self.start_job(document, &desired, candidates, search);
+        // Intermediate widths only need a placement, never a new raster job.
+        if !self.sidebar_sliding || self.displayed.is_none() {
+            self.start_job(document, &desired, candidates, search);
+        }
 
         self.can_retry = desired
             .slices
@@ -1047,7 +1054,9 @@ impl PageGraphics {
             .any(|slice| self.failed.contains(&slice.key));
 
         let ready = self.can_present(&desired);
-        if let Some(preview) = self.zoom_preview(&desired, ready) {
+        if !ready && let Some(preview) = self.sidebar_preview(&desired) {
+            self.displayed = Some(preview);
+        } else if let Some(preview) = self.zoom_preview(&desired, ready) {
             self.displayed = Some(preview);
         } else {
             self.zoom_preview_until = None;
@@ -1082,6 +1091,47 @@ impl PageGraphics {
         }
 
         status
+    }
+
+    // Reuse the visible page at the moving pane's scale until the final raster arrives.
+    fn sidebar_preview(&self, desired: &Viewport) -> Option<Viewport> {
+        let current = self.displayed.as_ref()?;
+        let finishing_slide = current.size != desired.size
+            && current.zoom == desired.zoom
+            && current
+                .slices
+                .iter()
+                .any(|slice| slice.prepared_key != slice.key);
+        if !self.sidebar_sliding && !finishing_slide {
+            return None;
+        }
+
+        // A narrower viewport can expose a neighbor. Scale the visible page
+        // immediately and let the final render fill any newly exposed rows.
+        let mut preview = desired.clone();
+        preview.slices.retain_mut(|slice| {
+            let key = slice.key;
+            let Some(source) = current.slices.iter().find(|old| old.key.page == key.page) else {
+                return false;
+            };
+
+            let prepared = source.prepared_key;
+            let resized = PageKey {
+                cells: key.cells,
+                ..prepared
+            };
+            if prepared.crop.is_some() || resized != key {
+                return false;
+            }
+
+            slice.prepared_key = prepared;
+            true
+        });
+        if preview.slices.is_empty() {
+            return None;
+        }
+
+        Some(preview)
     }
 
     // Herdr can crop an existing upload while the worker prepares sharp pixels.
@@ -1370,7 +1420,13 @@ impl PageGraphics {
                 self.backdrop
                     .draw(frame, slice_area, slice, &self.backend, image);
             } else if slice.prepared_key != slice.key {
-                image.draw_zoom_preview(frame, slice_area, slice);
+                if let GraphicsBackend::Kitty(terminal) = &self.backend
+                    && let Some(id) = image.uploaded_id()
+                {
+                    terminal.draw_scaled(frame, slice_area, slice, id);
+                } else {
+                    image.draw_zoom_preview(frame, slice_area, slice);
+                }
             } else if picker.intersects(slice_area) {
                 self.backdrop.draw_around_picker(
                     frame,
@@ -1683,9 +1739,12 @@ impl PageGraphics {
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
 
         // Notebook citations share this renderer but have no reader annotation key.
-        let saved = match key.annotations {
-            Some(_) => self.annotations.lines(key.page),
-            None => Vec::new(),
+        let (saved, underlines) = match key.annotations {
+            Some(_) => (
+                self.annotations.lines(key.page),
+                self.annotations.underlines(key.page),
+            ),
+            None => Default::default(),
         };
         let outline = key
             .annotations
@@ -1696,6 +1755,7 @@ impl PageGraphics {
             link: key.link.map(|index| document.links(key.page)[index].source),
             outline,
             saved,
+            underlines,
             matches,
             selection: self.selection.highlights(key),
         };
@@ -1829,7 +1889,7 @@ impl PageGraphics {
             let page = if self.occluded {
                 self.backdrop.pages.get_mut(&slice.prepared_key)
             } else {
-                self.prepared.peek_mut(&slice.key)
+                self.prepared.peek_mut(&slice.prepared_key)
             };
             if let Some(page) = page {
                 replayed |= page.check_upload(writer, now, &viewer_cache)? == UploadCheck::Replayed;

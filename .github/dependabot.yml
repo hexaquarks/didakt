@@ -1,0 +1,58 @@
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      # Review Unix input parsing against the matching Crossterm release.
+      - dependency-name: crossterm
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # Migrate the terminal image picker and protocols before adopting v13.
+      - dependency-name: ratatui-image
+        update-types:
+          - version-update:semver-major
+    groups:
+      cargo-minor-and-patch:
+        # Review editor updates separately after 0.9.5 broke carets at wrap boundaries.
+        exclude-patterns: [ratatui-textarea]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      # TypeScript 7 needs a Svelte content mapper to check .svelte files.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+    groups:
+      website-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      # Upgrade checkout with cargo-dist while it still generates checkout@v6.
+      - dependency-name: actions/checkout
+        update-types:
+          - version-update:semver-major
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]

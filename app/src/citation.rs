@@ -2,8 +2,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    discovery::{Provider, Repository},
     paper::{Paper, PaperId},
+    provider::{Provider, Repository},
 };
 
 mod bibtex;

@@ -31,7 +31,8 @@ const PAPER_PROVIDERS: [&str; 10] = [
     "USGS",
 ];
 const SIDEBAR_WIDTH: u16 = 24;
-const CHAT_LEFT: u16 = 75;
+// At 120 columns the default reaches the minimum width for the three tabs.
+const CHAT_LEFT: u16 = COLUMNS - 35;
 const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -825,7 +826,7 @@ fn shutdown_retries_the_latest_divider_after_a_temporary_save_failure() {
     prefix(&mut workspace, 'r');
     prefix(&mut workspace, 'L');
     wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, COLUMNS, ROWS)).contains("Layout unsaved")
+        text(&draw(workspace, COLUMNS, ROWS)).contains("Could not save pane sizes")
     });
 
     std::fs::remove_file(blocker).unwrap();
@@ -1023,7 +1024,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 fn open_theme_picker(workspace: &mut Workspace) {
     prefix(workspace, 's');
     press(workspace, KeyCode::Tab);
-    for _ in 0..4 {
+    for _ in 0..6 {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Enter);
@@ -1251,6 +1252,10 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     assert!(text(&draw(&workspace, 60, 18)).contains("‹ Advanced ›"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Down);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Reader sidebar"));
+    press(&mut workspace, KeyCode::Down);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Default tab"));
     press(&mut workspace, KeyCode::Down);
     assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
     press(&mut workspace, KeyCode::Tab);
@@ -1585,6 +1590,8 @@ fn settings_content_stops_at_the_first_and_last_controls() {
             (KeyCode::Char('j'), "Open PDFs at"),
             (KeyCode::Char('j'), "Chat level"),
             (KeyCode::Left, "Chat level"),
+            (KeyCode::Char('j'), "Reader sidebar"),
+            (KeyCode::Char('j'), "Default tab"),
             (KeyCode::Char('j'), "Theme"),
             (KeyCode::Right, "Theme"),
             (KeyCode::Char('j'), "Theme"),
@@ -1698,9 +1705,19 @@ fn settings_marks_only_the_focused_general_row() {
         "Auto-copy text",
         "Open PDFs at",
         "Chat level",
+        "Reader sidebar",
+        "Default tab",
         "Theme",
     ];
-    let compact = ["Mode", "Auto-copy", "PDF", "Level", "Theme"];
+    let compact = [
+        "Mode",
+        "Auto-copy",
+        "PDF",
+        "Level",
+        "Sidebar",
+        "Tab",
+        "Theme",
+    ];
 
     for (width, height, labels) in [(144, 43, desktop), (28, 6, compact)] {
         let mut workspace = Workspace::default();
@@ -1752,6 +1769,9 @@ fn settings_keep_the_same_frame_across_all_sections() {
 
     for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
         let mut workspace = Workspace::default();
+        // Resolve the idle inbox badge before comparing frames across Settings sections.
+        workspace.poll();
+
         prefix(&mut workspace, 's');
         let editor = draw(&workspace, width, height);
 
@@ -2296,7 +2316,11 @@ fn reader_title_and_toolbar_stay_put_through_bookmark_writes() {
 
         let geometry = |frame: &Buffer, status: &str| {
             let heading = label_location(frame, status).1;
-            let page = label_location(frame, "1/2");
+            let page = if text(frame).contains("1 / 2") {
+                label_location(frame, "1 / 2")
+            } else {
+                label_location(frame, "1/2")
+            };
             let screen = text(frame);
             let title_rows = || screen.lines().enumerate().skip(usize::from(heading));
 
@@ -2400,12 +2424,7 @@ fn local_shortcuts_align_with_one_inset_rule_in_the_reader_and_help() {
 
     for (width, height) in [(COLUMNS, ROWS), (COMPACT_COLUMNS, 18)] {
         let reader = draw(&workspace, width, height);
-        let inset = if width == COLUMNS {
-            0
-        } else {
-            theme::PANEL_PADDING
-        };
-        assert_shortcut_rule(&reader, "Esc  Back", inset);
+        assert_shortcut_rule(&reader, "Esc  Back", theme::PANEL_PADDING);
 
         prefix(&mut workspace, '?');
         let help = draw(&workspace, width, height);
@@ -2834,7 +2853,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
     draw(&workspace, COLUMNS, ROWS);
 
     workspace.handle_mouse(
-        click(MouseEventKind::Down(MouseButton::Left), 80, 5),
+        click(MouseEventKind::Down(MouseButton::Left), CHAT_LEFT + 5, 5),
         screen,
     );
     let chat = draw(&workspace, COLUMNS, ROWS);
@@ -2845,15 +2864,15 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
         screen,
     );
     workspace.handle_mouse(
-        click(MouseEventKind::Drag(MouseButton::Left), CHAT_LEFT + 6, 8),
+        click(MouseEventKind::Drag(MouseButton::Left), CHAT_LEFT - 6, 8),
         screen,
     );
     workspace.handle_mouse(
-        click(MouseEventKind::Up(MouseButton::Left), CHAT_LEFT + 6, 8),
+        click(MouseEventKind::Up(MouseButton::Left), CHAT_LEFT - 6, 8),
         screen,
     );
     let resized = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(resized[(CHAT_LEFT + 6, 1)].symbol(), "┌");
+    assert_eq!(resized[(CHAT_LEFT - 6, 1)].symbol(), "┌");
 
     prefix(&mut workspace, 'n');
     let browse = draw(&workspace, COLUMNS, ROWS);
@@ -2864,7 +2883,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
 
     press(&mut workspace, KeyCode::Esc);
     let restored = draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS);
-    assert_eq!(restored[(CHAT_LEFT + 6, 1)].symbol(), "┌");
+    assert_eq!(restored[(CHAT_LEFT - 6, 1)].symbol(), "┌");
 
     let (column, row) = label_location(&restored, "Saved papers");
     // This list fits in the sidebar, and the reader still owns focus.
@@ -3300,7 +3319,7 @@ fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
     prefix(&mut workspace, '1');
     assert!(workspace.handle_paste("/lev".into()));
 
-    let split = text(&draw(&workspace, COLUMNS, ROWS));
+    let split = text(&draw(&workspace, 164, ROWS));
     let (_, after_dismiss) = split.split_once("Dismiss").unwrap();
     assert!(after_dismiss.lines().next().unwrap().contains("Actions"));
 
@@ -3756,4 +3775,63 @@ fn slash_prefix_leaves_help_search_available() {
     assert!(help.contains("resize pane"), "{help}");
     assert!(help.contains("/ H/J/K/L"));
     assert!(!help.contains("Open Settings"));
+}
+
+#[test]
+fn reader_sidebar_defaults_to_show_and_only_apply_changes_the_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+
+    let mut workspace = open();
+    for action in ["Cancel", "Apply"] {
+        prefix(&mut workspace, 's');
+        let menu = draw(&workspace, 144, 43);
+        assert!(text(&menu).contains("● Show"));
+        click_label(&mut workspace, &menu, "○ Hide");
+
+        let staged = draw(&workspace, 144, 43);
+        assert!(text(&staged).contains("● Hide"));
+        click_label(&mut workspace, &staged, action);
+    }
+    drop(workspace);
+
+    let mut restored = open();
+    prefix(&mut restored, 's');
+    assert!(text(&draw(&restored, 144, 43)).contains("● Hide"));
+}
+
+#[test]
+fn sidebar_tab_cycles_independently_of_visibility_and_persists_on_apply() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+    let mut workspace = open();
+    for action in ["Cancel", "Apply"] {
+        prefix(&mut workspace, 's');
+        let menu = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &menu, "Default tab");
+        press(&mut workspace, KeyCode::Left);
+        assert!(text(&draw(&workspace, 144, 43)).contains("‹ Last used ›"));
+        for label in ["AI Chat", "Notes", "Citations", "Citations"] {
+            press(&mut workspace, KeyCode::Right);
+            assert!(text(&draw(&workspace, 144, 43)).contains(&format!("‹ {label} ›")));
+        }
+
+        press(&mut workspace, KeyCode::Enter);
+        let menu = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &menu, "‹ Last used");
+        let staged = draw(&workspace, 144, 43);
+        assert!(text(&staged).contains("‹ Citations ›"));
+        click_label(&mut workspace, &staged, action);
+    }
+
+    drop(workspace);
+    let mut restored = open();
+    prefix(&mut restored, 's');
+    let settings = text(&draw(&restored, 144, 43));
+    assert!(settings.contains("‹ Citations ›"));
+    assert!(settings.contains("● Show"));
 }

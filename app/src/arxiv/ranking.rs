@@ -6,8 +6,9 @@ use time::{Date, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3
 
 use super::query::{MAX_RESULTS, RANKING_SAMPLE_SIZE};
 use crate::{
-    discovery::{DiscoveryError, Feed, Query},
     paper::Paper,
+    provider::Feed,
+    search::{DiscoveryError, Query},
 };
 
 const PAGE_SIZE: usize = 50;

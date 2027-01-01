@@ -2344,7 +2344,7 @@ fn attaching_and_saving_a_blank_note_keeps_the_edition_unsaved() {
 
 #[test]
 fn hybrid_notes_edit_the_active_source_line_and_preserve_blank_lines() {
-    let profile = Profile::new();
+    let profile = Profile::with_wide_notes();
     let path = profile.notes_path(1);
     let source = "# Methods\n\n**signal** baseline\n\n- [Smith](https://example.org)\n";
     fs::write(&path, source).unwrap();
@@ -2459,7 +2459,7 @@ fn page_link_follows_the_displayed_edition_without_moving_the_note_caret() {
 
 #[test]
 fn page_link_preserves_vim_mode_and_undo() {
-    let profile = Profile::new();
+    let profile = Profile::with_wide_notes();
     let path = profile.notes_path(1);
     fs::write(&path, "tail").unwrap();
 
@@ -2501,7 +2501,7 @@ fn page_link_preserves_vim_mode_and_undo() {
 
 #[test]
 fn click_page_links_on_the_editing_line_and_rendered_lines_without_moving_the_caret() {
-    let profile = Profile::new();
+    let profile = Profile::with_wide_notes();
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
     toggle_notes(&mut workspace);
@@ -3057,7 +3057,7 @@ fn all_notes_warns_about_a_damaged_draft_without_hiding_valid_copies() {
 
 #[test]
 fn retry_after_keeping_a_copy_preserves_a_new_external_edit() {
-    let profile = Profile::new();
+    let profile = Profile::with_wide_notes();
     let path = profile.notes_path(1);
     fs::write(&path, "Original").unwrap();
     let mut workspace = profile.workspace();
@@ -3090,7 +3090,7 @@ fn retry_after_keeping_a_copy_preserves_a_new_external_edit() {
 
 #[test]
 fn note_pending_and_retry_acknowledge_only_the_successful_write() {
-    let profile = Profile::new();
+    let profile = Profile::with_wide_notes();
     let path = profile.notes_path(1);
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
@@ -3185,7 +3185,7 @@ fn toggling_notes_preserves_the_chat_draft_and_a_reply_that_finishes_while_hidde
         })
         .unwrap();
     workspace.poll();
-    assert!(screen(&workspace).contains("AI Chat  |  Notes"));
+    assert!(screen(&workspace).contains("AI Chat | Notes"));
     assert!(!screen(&workspace).contains("Reply while hidden"));
 
     toggle_notes(&mut workspace);
@@ -4998,6 +4998,15 @@ impl Profile {
         profile
     }
 
+    // Keep links and save errors on one line for text and pointer assertions.
+    fn with_wide_notes() -> Self {
+        let profile = Self::new();
+        let workspace = profile.library_dir().join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("pane-sizes.json"), r#"{"chat":45}"#).unwrap();
+        profile
+    }
+
     fn paper(&self, version: u32) -> Paper {
         let id = PaperId::new("astro-ph/0601001", version.try_into().unwrap());
         fs::write(self.pdf_path(version), PDF).unwrap();
@@ -5381,7 +5390,14 @@ fn saved_note_link_returns_to_saved_and_keeps_the_excerpt_short() {
         .save(paper.clone(), ReadingPosition::default())
         .unwrap();
     let text = "[arXiv astro-ph/0601001v1, p. 2](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
-    fs::write(profile.notes_path(1), text).unwrap();
+    fs::write(profile.notes_path(1), format!("Saved excerpt {text}")).unwrap();
+    let settings = profile.library_dir().join("workspace");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(
+        settings.join("editor-settings.json"),
+        r#"{"sidebar_tab":"Citations"}"#,
+    )
+    .unwrap();
 
     let mut workspace = profile.workspace();
     press(&mut workspace, KeyCode::Tab);
@@ -5392,6 +5408,7 @@ fn saved_note_link_returns_to_saved_and_keeps_the_excerpt_short() {
     click_label(&mut workspace, "p. 2");
     wait_for_document(&mut workspace, &paper.id);
     assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    assert!(screen(&workspace).contains("Saved excerpt"));
     press(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "n  Notes");
 }

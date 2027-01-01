@@ -5,7 +5,6 @@ use ratatui::{
 
 use super::hover::*;
 use super::*;
-use crate::page_graphics::KITTY_PLACEHOLDER;
 
 const TEXT_CONTRAST: f64 = 4.5;
 const INDICATOR_CONTRAST: f64 = 3.0;

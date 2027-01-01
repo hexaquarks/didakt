@@ -76,7 +76,7 @@ test('Annotations returns to the highlighted passage and follows removals', asyn
     await selectCaption(page, isMobile);
     await page.keyboard.press('u');
     await page.keyboard.press('Shift+A');
-    await expect(panel.getByRole('status')).toHaveText('No highlights');
+    await expect(panel.getByRole('status')).toHaveText('No annotations');
 });
 
 test('adding a passage saves a note with the original page number', async ({ page, isMobile }) => {
@@ -190,6 +190,55 @@ test('overlapping highlights can be recolored or removed one at a time', async (
     await page.keyboard.press('u');
     await expect(marks).toHaveCount(1);
     await expect(marks).toHaveCSS('background-color', 'rgb(119, 232, 146)');
+});
+
+test('underlines share the highlight color and keep their own mark', async ({ page, isMobile }) => {
+    await start(page);
+    const highlights = rendered(page, 4).locator('.highlight');
+    const underlines = rendered(page, 4).locator('.underline');
+    await selectWords(page, 0, 18);
+    await page.keyboard.press('c');
+    await page.keyboard.press('2');
+    await expect(highlights).toHaveCount(1);
+
+    // A key term inside a highlighted passage keeps both marks.
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('Shift+U');
+    await expect(underlines).toHaveCount(1);
+    await expect(highlights).toHaveCount(1);
+    await expect(underlines).toHaveCSS('background-color', 'rgb(24, 138, 62)');
+
+    const passage = (await highlights.boundingBox())!;
+    const line = (await underlines.boundingBox())!;
+    expect(line.height).toBeLessThan(passage.height / 2);
+    expect(Math.abs(line.y + line.height - passage.y - passage.height)).toBeLessThan(1);
+
+    await page.keyboard.press('Shift+A');
+    const panel = page.getByRole('complementary', { name: 'Paper navigation' });
+    await expect(panel.locator('.mark')).toHaveCount(2);
+    await expect(panel.locator('.mark.underlined')).toHaveCount(1);
+    await button(panel, 'Close paper navigation').click();
+
+    // Marking the exact passage again changes its style.
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('h');
+    await expect(underlines).toHaveCount(0);
+    await expect(highlights).toHaveCount(2);
+
+    await selectWords(page, 10, 18);
+    const underline = button(page, 'Underline');
+    if (isMobile) {
+        await underline.tap();
+    } else {
+        await underline.click();
+    }
+    await expect(underlines).toHaveCount(1);
+    await expect(highlights).toHaveCount(1);
+
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('u');
+    await expect(underlines).toHaveCount(0);
+    await expect(highlights).toHaveCount(1);
 });
 
 test('Escape from Reset still unwinds the active tools in expanded view', async ({ page, browserName }) => {

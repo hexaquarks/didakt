@@ -19,7 +19,10 @@ use ratatui::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Workspace, keybindings::PrefixKey, shortcut_help::ShortcutHelp, workspace_state};
+use super::{
+    Workspace, keybindings::PrefixKey, paper_side::PaperSideMode, shortcut_help::ShortcutHelp,
+    workspace_state,
+};
 use crate::{
     assistant::ExplanationLevel,
     discovery::{OpenAlexQuota, Provider, Sources},
@@ -103,6 +106,8 @@ pub(super) struct EditorSettings {
     pub(super) auto_copy: bool,
     pdf_fit: PdfFit,
     chat_level: ExplanationLevel,
+    pub(super) reader_sidebar: bool,
+    pub(super) sidebar_tab: Option<PaperSideMode>,
     #[serde(default, deserialize_with = "theme_choice")]
     pub(super) theme: ThemeName,
 }
@@ -119,6 +124,8 @@ impl Default for EditorSettings {
             auto_copy: true,
             pdf_fit: PdfFit::default(),
             chat_level: ExplanationLevel::default(),
+            reader_sidebar: true,
+            sidebar_tab: None,
             theme: ThemeName::default(),
         }
     }
@@ -1030,8 +1037,22 @@ impl Workspace {
             self.prefix.cancel();
         }
 
+        if settings.reader_sidebar != self.editor_settings.reader_sidebar {
+            self.reset_reader_sidebars(settings.reader_sidebar);
+        }
+
+        if self.reader.is_some()
+            && let Some(tab) = settings.sidebar_tab
+            && (settings.sidebar_tab != self.editor_settings.sidebar_tab
+                || (settings.reader_sidebar && !self.editor_settings.reader_sidebar))
+        {
+            self.set_paper_side(tab);
+        }
+
         let display_settings = EditorSettings {
             prefix_key: settings.prefix_key,
+            reader_sidebar: settings.reader_sidebar,
+            sidebar_tab: settings.sidebar_tab,
             theme: settings.theme,
             ..self.editor_settings
         };
@@ -1093,8 +1114,13 @@ impl Workspace {
         match dialog.handle(event, screen) {
             Some(SettingsAction::Cancel) => self.settings = None,
             Some(SettingsAction::Apply(settings)) => {
+                let sidebar = self.workspace_layout(screen).chat;
                 if self.apply_settings(settings).is_ok() {
                     self.settings = None;
+                    if sidebar.is_empty() != self.workspace_layout(screen).chat.is_empty() {
+                        self.start_sidebar_slide(sidebar);
+                    }
+
                     if let Some(picker) = &mut self.provider_picker {
                         picker.refresh(settings.sources);
                     }

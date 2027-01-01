@@ -21,6 +21,15 @@ impl CachedPdfRevision {
         Self::from_metadata(&fs::metadata(path)?)
     }
 
+    // Outlines and thumbnails must reject non-regular files before reading them.
+    pub(crate) fn read_regular(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        return Self::from_file(&super::open_pdf_file(path)?);
+
+        #[cfg(not(windows))]
+        Self::from_metadata(&super::regular_file_metadata(path)?)
+    }
+
     // Unix directory metadata already contains the ID. Windows needs a handle.
     pub(crate) fn at_path(_path: &Path, _metadata: &fs::Metadata) -> io::Result<Self> {
         #[cfg(windows)]

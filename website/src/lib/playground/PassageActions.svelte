@@ -35,21 +35,21 @@
         w.focus('main');
     }
 
-    function apply(color?: Ink) {
+    function apply(color?: Ink, underline = false) {
         if (!passage) {
             return;
         }
 
-        // Recolor only an exact match. Removal may also target the last overlapping highlight.
+        // Recolor only an exact match. Removal may also target the last overlapping mark.
         const target = color ? exact : removable;
         const retained = w.reading.annotations.filter((mark) => mark !== target);
 
         if (color) {
             w.ink = color;
-            retained.push({ ...passage, color });
-            w.record('Highlighted on p. ' + passage.fragments[0].page);
+            retained.push({ ...passage, color, underline });
+            w.record((underline ? 'Underlined' : 'Highlighted') + ' on p. ' + passage.fragments[0].page);
         } else {
-            w.record('Highlight removed');
+            w.record('Annotation removed');
         }
 
         w.reading.annotations = retained;
@@ -92,6 +92,8 @@
             quoteWithSource();
         } else if (key === 'h') {
             apply(w.ink);
+        } else if (key === 'U') {
+            apply(w.ink, true);
         } else if (key === 'c') {
             choosing = !choosing;
         } else if (choosing && palette[Number(key) - 1]) {
@@ -136,9 +138,17 @@
     </button>
     <button
         onmousedown={keepSelection}
+        class="compact"
+        onclick={() => apply(w.ink, true)}
+        aria-label="Underline"
+    >
+        <kbd>U</kbd> Underline
+    </button>
+    <button
+        onmousedown={keepSelection}
         onclick={() => (choosing = true)}
-        aria-label="Choose highlight color"
-        title="Choose highlight color"
+        aria-label="Choose annotation color"
+        title="Choose annotation color"
         style:color={inks[w.ink]}
     >
         <kbd>c</kbd> <span class="swatch"></span>

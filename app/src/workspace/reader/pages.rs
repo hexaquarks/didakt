@@ -328,6 +328,20 @@ impl Workspace {
         inner
     }
 
+    pub(in crate::workspace) fn sidebar_opener(
+        &self,
+        layout: &crate::workspace::view::WorkspaceLayout,
+    ) -> Option<Position> {
+        if self.browse.is_some() || !layout.chat.is_empty() || layout.paper.is_empty() {
+            return None;
+        }
+
+        let reader = self.reader.as_ref()?;
+        reader.document()?;
+        let row = reader.pages.borrow().toggle?.y;
+        Some(Position::new(layout.paper.right() - 1, row))
+    }
+
     pub(in crate::workspace) fn draw_pages(&self, frame: &mut Frame, reader: &Reader) {
         if reader.document().is_some() {
             reader.pages.borrow_mut().draw(frame, self, reader);

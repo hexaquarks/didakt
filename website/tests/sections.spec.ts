@@ -124,8 +124,31 @@ test('the toolbar skips unavailable buttons and leaves the document reachable by
     const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
     await expect(drawer).toBeVisible();
     await page.keyboard.press('Shift+A');
-    await expect(drawer.getByRole('status')).toHaveText('No highlights');
+    await expect(drawer.getByRole('status')).toHaveText('No annotations');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(page.locator('.count')).toHaveText('4/9');
+});
+
+test('the reader fills the sidebar space with Sections open', async ({ page, isMobile }) => {
+    await start(page);
+    if (isMobile) {
+        await button(page, 'Show sidebar').click();
+        await button(page, 'Hide sidebar').click();
+        await button(page, 'Sections').click();
+    } else {
+        await button(page, 'Sections').click();
+        await button(page, 'Hide sidebar').click();
+    }
+
+    const rightEdge = (selector: string) =>
+        page.locator(selector).evaluate((element) => element.getBoundingClientRect().right);
+    const edge = await rightEdge('.terminal-workspace');
+    expect(await rightEdge('.main-pane')).toBeCloseTo(edge, 0);
+
+    await button(page, 'Show sidebar').click();
+    await expect(page.locator('.side-pane')).toBeVisible();
+    if (!isMobile) {
+        expect(await rightEdge('.main-pane')).toBeLessThan(edge);
+    }
 });

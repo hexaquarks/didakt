@@ -71,6 +71,7 @@ test('the changelog links each dated entry to its release and accepts direct lin
 
     const entries = page.locator('main section');
     const published = [
+        ['v0.5.1', '2027-01-01'],
         ['v0.5.0', '2026-12-30'],
         ['v0.4.0', '2026-12-29'],
         ['v0.3.0', '2026-12-27'],
@@ -187,14 +188,11 @@ test('installation methods switch on the homepage and link to the guide', async 
 
     await button(install, 'Cargo').click();
     await button(install, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute(
-        'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
-    );
+    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
     await button(install, 'Download').click();
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.0'
+        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.1'
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
@@ -205,24 +203,38 @@ test('installation methods switch on the homepage and link to the guide', async 
     await expect(install.locator('h2')).toHaveText('Install Didakt');
     await expect(install.locator('details')).toHaveCount(0);
     await expect(install.getByRole('heading', { level: 3 })).toHaveText([
-        'Build with Cargo',
+        'Homebrew (macOS and Linux)',
         'Download a binary',
-        'System requirements'
+        'Build with Cargo',
+        'Run from source',
+        'If a Cargo build reports missing tools or libraries',
+        'PDF tools'
     ]);
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.0'
+        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.1'
     );
     await expect(install).toContainText('didakt-x86_64-pc-windows-msvc.zip');
     await expect(install).toContainText('Windows Smart App Control may block the unsigned executable');
 
+    await expect(install.locator('.command code')).toHaveText([
+        'brew install hexaquarks/tap/didakt',
+        'cargo install didakt',
+        'git clone https://github.com/hexaquarks/didakt.git',
+        'cd didakt',
+        'cargo run --locked'
+    ]);
+
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
-    await expect(page.locator('html')).toHaveAttribute(
-        'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
-    );
+    await expect(page.locator('html')).toHaveAttribute('data-copied', 'cargo install didakt');
+
+    await page.goto('/docs/#run-from-source');
+    await expect(install.getByRole('heading', { name: 'Run from source' })).toBeInViewport();
+    await install.getByRole('link', { name: 'Cargo', exact: true }).click();
+    await expect(page).toHaveURL(/\/docs\/#source$/);
+    await expect(install.getByRole('heading', { name: 'Build with Cargo' })).toBeInViewport();
 });
 
 test('the guide and shortcuts work on a direct visit, filtered searches and empty states', async ({
@@ -246,7 +258,7 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(164);
+    await expect(page.locator('.binding')).toHaveCount(165);
     await expect(page.getByText('About Didakt', { exact: true })).toBeVisible();
 });
 

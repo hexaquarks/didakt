@@ -39,6 +39,8 @@ use ratatui_image::{
     sliced::{SlicedImage, SlicedProtocol},
 };
 
+pub(crate) use crate::theme::KITTY_PLACEHOLDER;
+
 use super::{
     herdr::HerdrPage,
     layout::{ColumnCrop, MAX_FIT_WIDTH_PIXELS, PageSlice},
@@ -55,7 +57,6 @@ const MAX_INLINE_UPLOAD_EDGE_PIXELS: u32 = 1600;
 // scratch space to 16 MiB for small adjustments to a cached reader page.
 const MAX_RESIZE_SCRATCH_PIXELS: u64 = 1024 * 1024;
 const DEFAULT_CELL_SIZE: FontSize = FontSize::new(10, 20);
-pub(crate) const KITTY_PLACEHOLDER: char = '\u{10eeee}';
 const TMUX_PASSTHROUGH: &str = "allow-passthrough";
 // Tmux reports discarded output on a 100 ms timer. Wait for it to account
 // for the loss and have a chance to resume forwarding before replaying.
@@ -656,9 +657,7 @@ impl PreparedPage {
 
     // Match the temporary native placement when a dialog exposes the cell raster.
     pub(super) fn draw_zoom_preview(&self, frame: &mut Frame, area: Rect, slice: PageSlice) {
-        let Self::Herdr { fallback, .. } = self else {
-            unreachable!("only Herdr can scale a retained placement");
-        };
+        let fallback = self.fallback();
 
         let source = slice.prepared_key.cells;
         let target = slice.key.cells;
@@ -677,14 +676,17 @@ impl PreparedPage {
         }
     }
 
-    pub(super) fn draw_cell_raster(&self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
-        let cells = match self {
+    fn fallback(&self) -> &Buffer {
+        match self {
             Self::Kitty { fallback, .. }
             | Self::Herdr { fallback, .. }
             | Self::Fixed { fallback, .. }
             | Self::Halfblocks(fallback) => fallback,
-        };
+        }
+    }
 
+    pub(super) fn draw_cell_raster(&self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
+        let cells = self.fallback();
         let buffer = frame.buffer_mut();
         for row in 0..area.height {
             for column in 0..area.width {
@@ -772,6 +774,43 @@ fn add_kitty_coordinates(
 }
 
 impl KittyTerminal {
+    // A separate virtual placement leaves the original upload at its native scale.
+    // Kitty identifies the placement by the placeholder's underline color.
+    pub(super) fn draw_scaled(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        slice: PageSlice,
+        id: NonZeroU32,
+    ) {
+        use ratatui::{buffer::CellDiffOption, style::Color};
+        use std::num::NonZeroU16;
+
+        let size = slice.key.cells;
+        let placement = format!(
+            "\x1b_Ga=p,U=1,q=2,i={id},p=1,c={},r={};\x1b\\",
+            size.width, size.height
+        );
+        let mut symbol = wrap_passthrough(&placement, self.tmux);
+        let [high, r, g, b] = id.get().to_be_bytes();
+        let image_mark = KITTY_COORDINATES[usize::from(high)];
+        let buffer = frame.buffer_mut();
+
+        for row in 0..area.height {
+            let row_mark = KITTY_COORDINATES[usize::from(slice.skip + row)];
+            for column in 0..area.width {
+                let column_mark = KITTY_COORDINATES[usize::from(slice.left + column)];
+                symbol.extend([KITTY_PLACEHOLDER, row_mark, column_mark, image_mark]);
+                let cell = &mut buffer[(area.x + column, area.y + row)];
+                cell.set_symbol(&symbol)
+                    .set_fg(Color::Rgb(r, g, b))
+                    .set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+                cell.underline_color = Color::Rgb(0, 0, 1);
+                symbol.clear();
+            }
+        }
+    }
+
     pub(super) fn prepare_page(
         &self,
         image: DynamicImage,

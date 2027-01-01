@@ -13,6 +13,32 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
 ```
 
+Before tagging, match the approved version in Cargo.toml to the draft release and its new `vX.Y.Z` tag.
+Never move a released tag. Check the publishing account and the Actions secret `CARGO_REGISTRY_TOKEN`.
+The first release needs an available name and permission to create a crate. Afterward, restrict the
+token to publishing `didakt`. Keep credentials out of pull requests and local test commands.
+
+Run the package checks from the clean candidate. Use a fresh temporary directory outside the checkout.
+The second build checks the dependencies that a default installation resolves without the lockfile.
+
+```sh
+cargo publish --locked --dry-run
+cargo package --locked --no-verify
+version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "didakt").version')
+tmp=$(mktemp -d)
+tar -xzf "target/package/didakt-$version.crate" -C "$tmp"
+(cd "$tmp" && cargo install --path "didakt-$version" --root "$tmp/install")
+test "$("$tmp/install/bin/didakt" --version)" = "didakt $version"
+```
+
+Only an approved stable release publishes after the GitHub release succeeds. If publication fails,
+check the registry owner and version before rerunning the failed job. A retry skips an identical
+published archive and stops on a different or yanked archive. Investigate any mismatch before proceeding.
+
+Only after publication, confirm the workflow’s clean `cargo install didakt` succeeds and the installed
+`didakt --version` matches the tag. Remove the temporary install directory after verification.
+Check that the README, homepage and installation guide all use `cargo install didakt`.
+
 Run the native pixel smoke from the same checkout on macOS. It needs Python 3.11+, MuPDF tools, FFmpeg, the Xcode command-line tools, cached Cargo dependencies, Ghostty resources and the Ghostty 1.3.1 macOS SDK slice containing `Headers` and `libghostty.a`. Set `ghostty_kit` to that slice and `evidence_dir` to a path the runner can create. See `--help` for a resources override or pinned binaries with SHA-256 digests.
 
 ```sh

@@ -35,14 +35,14 @@
     ];
 
     const chapters = [
-        { id: 'install', title: 'Installation' },
+        { group: 'Setup', id: 'install', title: 'Installation' },
         { id: 'terminal-compatibility', title: 'Terminal compatibility' },
-        { id: 'browse', title: 'Find a paper' },
+        { group: 'Working with papers', id: 'browse', title: 'Find a paper' },
         { id: 'providers', title: 'Search providers' },
         { id: 'read', title: 'Read a PDF' },
         { id: 'library', title: 'Queue and projects' },
         { id: 'notes', title: 'Notes and notebooks' },
-        { id: 'cite', title: 'Citations and export' },
+        { group: 'Export and support', id: 'cite', title: 'Citations and export' },
         { id: 'chat', title: 'AI Chat' },
         { id: 'help', title: 'Troubleshooting' }
     ];
@@ -70,44 +70,105 @@
 <Guide
     {chapters}
     title="Getting started"
-    summary="Install Didakt, find a paper and bring its references into your next draft."
+    summary="Set up Didakt, find and read papers, then export citations for your next draft."
 >
     <section id="install">
         <h2>Install Didakt</h2>
-        <p>
-            On macOS and Linux, <a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> installs
-            Didakt and its dependencies.
-        </p>
+        <h3><a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> (macOS and Linux)</h3>
         <Command command={brew} />
         <p>Run <code>didakt</code> to open your library.</p>
 
+        <h3>Download a binary</h3>
+        <p><a href={download} target="_blank" rel="noreferrer">Download</a> the archive for your system.</p>
+        <ul>
+            <li>
+                <strong>macOS and Linux</strong> — Choose <code>aarch64</code> for Apple silicon or ARM64, or
+                <code>x86_64</code>
+                for Intel or AMD. Run <code>./didakt</code> from the extracted folder.
+            </li>
+            <li>
+                <strong>Windows x64</strong> — Extract the entire
+                <code>didakt-x86_64-pc-windows-msvc.zip</code>
+                into a fresh folder. Open PowerShell there and run <code>.\didakt.exe</code>. Windows Smart
+                App Control may block the unsigned executable.
+            </li>
+        </ul>
+        <p>
+            Linux archives require glibc 2.35 or later on <code>x86_64</code> and 2.39 or later on ARM64. For
+            older versions, <a href="#source">build with Cargo</a>.
+        </p>
+        <p>
+            If Linux reports missing libraries, install the D-Bus runtime (<code>libdbus-1-3</code> on Debian
+            and Ubuntu) for <code>libdbus-1.so.3</code>, or the OpenSSL 3 runtime for <code>libssl.so.3</code>
+            or <code>libcrypto.so.3</code> (ARM64 only).
+        </p>
+
         <h3 id="source">Build with Cargo</h3>
         <p>
-            Cargo builds Didakt {version} from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
-            D-Bus development headers.
+            If you don’t have Rust and Cargo, install them with
+            <a href="https://rustup.rs/" target="_blank" rel="noreferrer">rustup</a>.
         </p>
+        <p>Install the latest stable version, then run <code>didakt</code>.</p>
         <Command command={cargo} />
 
-        <h3>Download a binary</h3>
+        <h3 id="run-from-source">Run from source</h3>
         <p>
-            <a href={download} target="_blank" rel="noreferrer">Download</a> the macOS or Linux archive.
-            Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
-            <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
+            With <a href="https://git-scm.com/install" target="_blank" rel="noreferrer">Git</a> and
+            <a href="#source">Cargo</a> installed, run these commands in order in the same terminal to try the
+            latest code on <code>main</code>.
         </p>
+        <Command command="git clone https://github.com/hexaquarks/didakt.git" />
+        <Command command="cd didakt" />
+        <Command command="cargo run --locked" />
 
-        <p>
-            On Windows x64, look for <code>didakt-x86_64-pc-windows-msvc.zip</code> in the release assets.
-            Extract the entire ZIP and run <code>.\didakt.exe</code> from PowerShell in the extracted folder.
-            Keep <code>mutool.exe</code> beside <code>didakt.exe</code> when you update. Extract each new ZIP into
-            a fresh folder. Windows Smart App Control may block the unsigned executable.
-        </p>
+        <h3>If a Cargo build reports missing tools or libraries</h3>
+        <ul>
+            <li>
+                <strong>macOS</strong> — If the compiler or linker is missing, run
+                <code>xcode-select --install</code> to get the Command Line Tools.
+            </li>
+            <li>
+                <strong>Linux</strong> — Use your package manager for missing C build tools,
+                <code>pkg-config</code> or development headers for D-Bus and OpenSSL. On Debian or Ubuntu, run
+                <code>sudo apt install build-essential pkg-config libdbus-1-dev libssl-dev</code>.
+            </li>
+            <li>
+                <strong>Windows</strong> — If the MSVC tools are missing, select
+                <strong>Desktop development with C++</strong> in
+                <a
+                    href="https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc"
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    Microsoft C++ Build Tools
+                </a>.
+            </li>
+        </ul>
 
-        <h3>System requirements</h3>
+        <h3 id="pdf-tools">PDF tools</h3>
         <p>
-            For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew and the Windows ZIP include it. On
-            Windows, MuPDF may need the Microsoft Visual C++ x64 Redistributable. On Linux, Didakt uses D-Bus
-            and needs a Secret Service provider to save API keys.
+            Homebrew installs MuPDF’s <code>mutool</code> with Didakt. Keep the Windows ZIP’s
+            <code>mutool.exe</code>
+            beside <code>didakt.exe</code>.
         </p>
+        <p>
+            For Cargo builds, source runs and macOS or Linux archives, run <code>mutool -v</code>. Install it
+            only if missing.
+        </p>
+        <ul>
+            <li>
+                <strong>macOS or Linux with Homebrew</strong> — Run <code>brew install mupdf-tools</code>.
+            </li>
+            <li>
+                <strong>Debian or Ubuntu</strong> — Run <code>sudo apt install mupdf-tools</code>. For
+                internal PDF links on Ubuntu 24.04, use the Homebrew version.
+            </li>
+            <li>
+                <strong>Windows</strong> — Copy <code>mutool.exe</code> from Didakt’s Windows ZIP to a folder
+                already on your <code>PATH</code>. MuPDF may need the Microsoft Visual C++ x64
+                Redistributable.
+            </li>
+        </ul>
     </section>
 
     <section id="terminal-compatibility">
@@ -243,8 +304,9 @@
         )}
         <h3>Mark a passage</h3>
         <p>
-            Select text and press <kbd>h</kbd> to highlight it. Press <kbd>c</kbd> to choose a color or
-            <kbd>u</kbd> to remove the highlight. Press <kbd>Shift</kbd> + <kbd>A</kbd>
+            Select text and press <kbd>h</kbd> to highlight it or <kbd>U</kbd> to underline it. Press
+            <kbd>c</kbd>
+            to choose a color or <kbd>u</kbd> to remove the mark. Press <kbd>Shift</kbd> + <kbd>A</kbd>
             to open <strong>Annotations</strong> and return to a passage.
         </p>
     </section>
@@ -382,6 +444,82 @@
 </Guide>
 
 <style>
+    :global(.guide article p + ul),
+    :global(.guide article p + ol),
+    :global(.guide article ul + p) {
+        margin-top: 16px;
+    }
+
+    :global(.guide article .command) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 10px;
+        padding: 0;
+        border-radius: 8px;
+        font-size: 15px;
+    }
+
+    :global(.guide article .command::before) {
+        content: '';
+        grid-column: 1 / -1;
+        height: 32px;
+        border-radius: 7px 7px 0 0;
+        border-bottom: 1px solid var(--rule);
+        background:
+            radial-gradient(circle at 20px center, #47535e 4px, transparent 4.5px),
+            radial-gradient(circle at 34px center, #47535e 4px, transparent 4.5px),
+            radial-gradient(circle at 48px center, #47535e 4px, transparent 4.5px), #15191d;
+    }
+
+    :global(.guide article .command > span),
+    :global(.guide article .command > code) {
+        align-self: start;
+        padding-block: 16px;
+    }
+
+    :global(.guide article .command > span) {
+        margin-left: 18px;
+    }
+
+    :global(.guide article .command > .copy) {
+        margin-right: 6px;
+        color: var(--secondary);
+    }
+
+    :global(.guide article .command:has(+ .command)) {
+        border-bottom: 0;
+        border-bottom-right-radius: 0;
+        border-bottom-left-radius: 0;
+    }
+
+    :global(.guide article .command + .command) {
+        border-top-right-radius: 0;
+        border-top-left-radius: 0;
+    }
+
+    :global(.guide article .command + .command::before) {
+        display: none;
+    }
+
+    :global(.guide article .command > .copy:focus-visible) {
+        outline-offset: -3px;
+    }
+
+    :global(.guide article .command .copy > [role='status']:empty) {
+        position: absolute;
+    }
+
+    @media (max-width: 760px) {
+        :global(.guide article .command) {
+            gap: 0 6px;
+            font-size: 13px;
+        }
+
+        :global(.guide article .command > span) {
+            margin-left: 10px;
+        }
+    }
+
     table {
         width: 100%;
         border-collapse: collapse;
