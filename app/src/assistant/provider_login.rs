@@ -31,6 +31,7 @@ const PROVIDERS: &[(Provider, &str)] = &[
     (Provider::Gemini, "Google / Gemini"),
     (Provider::DeepSeek, "DeepSeek API"),
     (Provider::Copilot, "GitHub Copilot"),
+    (Provider::OpenCode, "OpenCode"),
 ];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -83,6 +84,9 @@ pub(super) struct ProviderDialog {
     copilot_prompt: Option<LoginPrompt>,
     copilot_account: Option<String>,
     models: Vec<String>,
+    filter: Option<String>,
+    // Clearing the filter returns to the choice made before it.
+    unfiltered: usize,
     selected: usize,
     body: Cell<Rect>,
     close: Cell<Rect>,
@@ -120,6 +124,8 @@ impl ProviderDialog {
             copilot_account: None,
             copilot_prompt: None,
             models: Vec::new(),
+            filter: None,
+            unfiltered: 0,
             selected: 0,
             body: Cell::default(),
             close: Cell::default(),
@@ -256,6 +262,11 @@ impl ProviderDialog {
         runtime: &Runtime,
     ) -> bool {
         self.scroll.get_mut().cancel_drag();
+        if key.code == KeyCode::Esc && self.filtering() {
+            self.filter = None;
+            self.select(self.unfiltered);
+            return false;
+        }
         if key.code == KeyCode::Esc
             || (key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
         {
@@ -271,7 +282,7 @@ impl ProviderDialog {
 
         if self.step == Step::EnterKey {
             self.edit_key(key);
-        } else {
+        } else if !self.edit_filter(key) {
             let choosing = matches!(
                 self.step,
                 Step::ChooseProvider
@@ -285,11 +296,54 @@ impl ProviderDialog {
                 (KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab, _) => self.advance(true),
                 (KeyCode::Char('p'), KeyModifiers::CONTROL) if choosing => self.advance(false),
                 (KeyCode::Char('n'), KeyModifiers::CONTROL) if choosing => self.advance(true),
+                (KeyCode::Char('/'), _)
+                    if self.step == Step::ChooseModel && !self.models.is_empty() =>
+                {
+                    self.filter = Some(String::new());
+                    self.unfiltered = self.selected;
+                }
                 _ => {}
             }
         }
 
         false
+    }
+
+    fn filtering(&self) -> bool {
+        self.step == Step::ChooseModel && self.filter.is_some()
+    }
+
+    /// Return true when the key changes the filter. Arrows still move through the list.
+    fn edit_filter(&mut self, key: KeyEvent) -> bool {
+        if self.step != Step::ChooseModel {
+            return false;
+        }
+        let Some(filter) = &mut self.filter else {
+            return false;
+        };
+
+        match key.code {
+            KeyCode::Backspace => {
+                filter.pop();
+            }
+            KeyCode::Char(character)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                filter.push(character);
+            }
+            _ => return false,
+        }
+
+        let first = if filter.is_empty() {
+            self.unfiltered
+        } else {
+            0
+        };
+        self.select(first);
+
+        true
     }
 
     fn edit_key(&mut self, key: KeyEvent) {
@@ -360,21 +414,34 @@ impl ProviderDialog {
             Step::ChooseMethod => self.methods().iter().map(|method| method.label()).collect(),
             Step::ConfirmFile(_) => vec!["Cancel", "Save plaintext key"],
             Step::ChooseModel => self
-                .models
-                .iter()
+                .matching_models()
                 .map(|id| model_label(self.provider, id))
                 .collect(),
             _ => Vec::new(),
         }
     }
 
+    /// Every word of the filter must appear in the name shown for the model.
+    fn matching_models(&self) -> impl Iterator<Item = &String> {
+        let filter = self.filter.as_deref().unwrap_or_default().to_lowercase();
+
+        self.models.iter().filter(move |id| {
+            let label = model_label(self.provider, id).to_lowercase();
+            filter.split_whitespace().all(|word| label.contains(word))
+        })
+    }
+
     fn advance(&mut self, down: bool) {
-        self.scroll.get_mut().reveal_selection();
-        self.selected = if down {
+        self.select(if down {
             (self.selected + 1).min(self.choices().len().saturating_sub(1))
         } else {
             self.selected.saturating_sub(1)
-        };
+        });
+    }
+
+    fn select(&mut self, index: usize) {
+        self.scroll.get_mut().reveal_selection();
+        self.selected = index;
     }
 
     fn activate(&mut self, settings: &ProviderSettings, runtime: &Runtime) -> bool {
@@ -393,7 +460,7 @@ impl ProviderDialog {
                             self.advance(true);
                         }
                     }
-                    Provider::Ollama => self.start_models(settings, runtime),
+                    Provider::Ollama | Provider::OpenCode => self.start_models(settings, runtime),
                     Provider::Anthropic | Provider::Gemini | Provider::DeepSeek => {
                         self.step = Step::EnterKey;
                     }
@@ -479,6 +546,14 @@ impl ProviderDialog {
             }));
             return;
         }
+        if provider == Provider::OpenCode {
+            self.job = Some(LoginJob::spawn(runtime, async move {
+                let registration = backends.opencode.as_deref();
+                let models = super::opencode::discover(registration, || Ok(None)).await?;
+                Ok(Outcome::Models(models))
+            }));
+            return;
+        }
 
         let previous = settings.profile.clone();
         let path = settings.path.clone();
@@ -533,17 +608,20 @@ impl ProviderDialog {
     }
 
     fn select_model(&mut self, settings: &ProviderSettings, runtime: &Runtime) {
-        let Some(model) = self.models.get(self.selected) else {
-            self.start_models(settings, runtime);
+        let Some(model) = self.matching_models().nth(self.selected).cloned() else {
+            // A filter without matches leaves nothing to save. Only an empty catalog can retry.
+            if self.models.is_empty() {
+                self.start_models(settings, runtime);
+            }
             return;
         };
 
         let mut profile = match (&self.command, &settings.profile) {
             (Command::Model, Ok(active)) => Profile {
-                model: model.clone(),
+                model,
                 ..active.clone()
             },
-            _ => Profile::new(self.provider, model),
+            _ => Profile::new(self.provider, &model),
         };
 
         if self.provider == Provider::Copilot {

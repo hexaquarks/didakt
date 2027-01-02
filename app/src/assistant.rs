@@ -34,4 +34,5 @@ pub(crate) use session::{ChatKey, ChatPaper};
 mod session_tests;
 
 mod ollama;
+mod opencode;
 mod panel;

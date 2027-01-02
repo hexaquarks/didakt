@@ -325,6 +325,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "Connect or disconnect a provider",
     ),
     ("Providers", "/model", "Choose a model"),
+    ("Providers", "/", "Filter the model list"),
     ("Keybindings", "/", "Search commands or shortcuts"),
     ("Keybindings", "PgUp / PgDn", "Scroll by page"),
     ("Keybindings", "Home / End", "First / last shortcut"),
