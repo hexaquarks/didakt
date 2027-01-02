@@ -234,15 +234,16 @@ impl ResearchStore {
 
     pub(super) fn apply_queue_with(
         &self,
-        expected_entry: Option<(&PaperId, OffsetDateTime)>,
+        expected_entry: Option<(&PaperId, Option<OffsetDateTime>)>,
         make_command: impl FnOnce() -> QueueCommand,
     ) -> io::Result<QueueUpdate> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
 
-        // The same edition may have left and rejoined the queue in another window.
+        // A Saved action can also expect no entry. Don't finish a paper that
+        // was queued in another window after the menu opened.
         if let Some((id, since)) = expected_entry
-            && state.queue.active_since(id) != Some(since)
+            && state.queue.active_since(id) != since
         {
             return Ok(QueueUpdate {
                 queue: state.queue,
@@ -252,7 +253,7 @@ impl ResearchStore {
 
         let command = make_command();
 
-        if let QueueCommand::Add { id, .. } = &command {
+        if let QueueCommand::Add { id, .. } | QueueCommand::Finish(id) = &command {
             if !id.has_pdf() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

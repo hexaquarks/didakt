@@ -485,10 +485,10 @@ export class Workspace {
     toggleQueue(id: string, finished = false) {
         const index = this.queue.indexOf(id);
 
-        if (index >= 0) {
-            this.queue.splice(index, 1);
+        if (index >= 0 || finished) {
+            if (index >= 0) this.queue.splice(index, 1);
             if (finished) this.finished.push(id);
-            this.undoQueue = { id, index };
+            this.undoQueue = index >= 0 ? { id, index } : undefined;
             this.record(
                 (finished ? 'Finished' : 'Removed from queue') + ' — ' + paperById(id).shortTitle,
                 id

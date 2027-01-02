@@ -53,18 +53,20 @@ fn concurrent_adds_keep_one_entry_per_exact_saved_edition() {
 }
 
 #[test]
-fn an_unsaved_edition_cannot_be_added_even_when_another_version_is_saved() {
+fn an_unsaved_edition_cannot_be_queued_or_finished_even_when_another_version_is_saved() {
     let profile = Profile::new();
     profile.save(&paper("2611.34934", 1));
     let unsaved = paper("2611.34934", 2);
     let client = profile.client();
 
     let result = client.apply_queue(QueueCommand::Add {
-        id: unsaved.id,
+        id: unsaved.id.clone(),
         queued_at: OffsetDateTime::UNIX_EPOCH,
         opened_at: None,
     });
 
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+    let result = client.apply_queue(QueueCommand::Finish(unsaved.id));
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
     assert!(up_next_ids(&client.load_queue().unwrap()).is_empty());
 }
