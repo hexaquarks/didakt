@@ -1,0 +1,74 @@
+name: Pull request CI
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  paths:
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      tests: ${{ steps.select.outputs.tests }}
+      windows: ${{ steps.select.outputs.windows }}
+      website: ${{ steps.select.outputs.website }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          pull="repos/$GITHUB_REPOSITORY/pulls/$NUMBER"
+          test "$(gh api "$pull" --jq '.head.sha')" = "$HEAD_SHA"
+          gh api --paginate --slurp "$pull/files?per_page=100" |
+            jq -er --argjson count "$COUNT" '
+              add | if length != $count or length == 0 then error("Incomplete file list") else . end |
+              [.[] | .filename, (.previous_filename // empty)] |
+              def docs: . == "README.md" or test("^docs/.*[.]md$|^[.]agents/skills/(.*/)?SKILL[.]md$");
+              def website: test("^(website/|app/assets/empty/|data/catalog/)") or
+                . == "Cargo.toml" or . == "LICENSE" or . == ".github/workflows/website.yml" or
+                . == "docs/assets/didakt-dark.svg";
+              "tests=\(any(.[]; docs | not))",
+              "windows=\(any(.[]; (docs or startswith("website/") or startswith("docs/assets/")) | not))",
+              "website=\(any(.[]; website))"
+            ' >> "$GITHUB_OUTPUT"
+          test "$(gh api "$pull" --jq '.head.sha')" = "$HEAD_SHA"
+
+  tests:
+    needs: paths
+    if: needs.paths.outputs.tests == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/tests.yml
+
+  windows:
+    needs: paths
+    if: needs.paths.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+
+  website:
+    needs: paths
+    if: needs.paths.outputs.website == 'true'
+    uses: ./.github/workflows/website.yml
+
+  required:
+    name: Required CI
+    if: always()
+    needs: [paths, tests, windows, website]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            def passed($job):
+              (.paths.outputs[$job] == "true" and .[$job].result == "success") or
+              (.paths.outputs[$job] == "false" and .[$job].result == "skipped");
+            .paths.result == "success" and passed("tests") and passed("windows") and passed("website")
+          ' <<< "$RESULTS"

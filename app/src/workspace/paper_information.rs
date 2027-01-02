@@ -50,7 +50,7 @@ pub(super) struct Dialog {
     #[cfg(test)]
     opened: Option<String>,
     layout: RefCell<Layout>,
-    selection: Selection,
+    pub(super) selection: Selection,
     pub(super) copy_text: Cell<Rect>,
     pub(super) auto_copy: bool,
     text_requested: bool,
@@ -510,6 +510,10 @@ impl Dialog {
         let next = match event {
             Event::Key(key) => {
                 self.cancel_drag();
+                if self.selection.arm_prefix(key) {
+                    return false;
+                }
+
                 if self.navigate_links(key) {
                     return false;
                 }
