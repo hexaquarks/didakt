@@ -548,6 +548,9 @@
                     {saved ? 'Add to project…' : 'Bookmark & add to project…'}
                 </button>
             {/if}
+            {#if w.screen === 'Saved papers' && !w.finished.includes(paper.id)}
+                <button onclick={() => removeFromQueue(true)}>Finish</button>
+            {/if}
             {#if fromNotes}
                 <button
                     onclick={() => {

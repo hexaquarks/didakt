@@ -120,8 +120,8 @@ impl ReadingQueue {
             } => self.add(id, queued_at, opened_at),
             QueueCommand::Opened { id, at } => self.record_open(id, at),
             QueueCommand::Move { id, direction } => self.move_up_next(&id, direction),
-            QueueCommand::Finish(id) => return self.remove_active(id, true),
-            QueueCommand::Remove(id) => return self.remove_active(id, false),
+            QueueCommand::Finish(id) => return self.remove_or_finish(id, true),
+            QueueCommand::Remove(id) => return self.remove_or_finish(id, false),
             QueueCommand::Undo { token, at } => return self.undo(token, at),
         };
 
@@ -231,8 +231,8 @@ impl ReadingQueue {
         true
     }
 
-    fn remove_active(&mut self, id: PaperId, finished: bool) -> QueueOutcome {
-        if !self.contains_active(&id) {
+    fn remove_or_finish(&mut self, id: PaperId, finished: bool) -> QueueOutcome {
+        if self.is_finished(&id) || (!finished && !self.contains_active(&id)) {
             return QueueOutcome::Unchanged;
         }
 

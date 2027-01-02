@@ -145,6 +145,32 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await expect(papers).toHaveCount(2);
 });
 
+test('finish from Saved papers without queuing and restore page progress on requeue', async ({ page }) => {
+    await browse(page);
+    const dialog = page.getByRole('dialog');
+    const paper = page.locator('.open-paper').filter({ hasText: 'Logan' });
+    const actions = button(page, 'a Actions');
+    await paper.click();
+    await actions.click();
+    await button(dialog, 'Bookmark').click();
+    await button(await openTree(page), /Saved papers/).click();
+    await paper.click();
+    const progress = paper.locator('.progress');
+    await expect(progress).toHaveText('0%');
+    await actions.click();
+    await button(dialog, 'Finish').click();
+    await expect(progress).toContainText('100% ✓');
+    await actions.click();
+    await expect(button(dialog, 'Finish')).toHaveCount(0);
+    await button(dialog, 'Add to queue').click();
+    await expect(progress).toHaveText('0%');
+    await actions.click();
+    await button(dialog, 'Finish').click();
+    await expect(progress).toContainText('100% ✓');
+    await button(await openTree(page), /Reading queue/).click();
+    await expect(paper).toHaveCount(0);
+});
+
 test('a queue with no saved papers offers discovery beside the empty message', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /Saved papers/).click();
