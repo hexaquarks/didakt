@@ -81,3 +81,115 @@ jobs:
           cd "$RUNNER_TEMP"
           cargo install didakt --root "$RUNNER_TEMP/registry"
           test "$("$RUNNER_TEMP/registry/bin/didakt" --version)" = "didakt $VERSION"
+
+  verify-download:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Verify the public archive and run the released binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          package="didakt-$TARGET"
+          archive="$package.tar.gz"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            archive="$package.zip"
+          fi
+
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$archive"
+          curl -fsSL --retry 3 "$url" -o "$archive"
+          curl -fsSL --retry 3 "$url.sha256" -o "$archive.sha256"
+          read -r checksum filename < "$archive.sha256"
+          test "${filename#\*}" = "$archive"
+          test "$(openssl dgst -sha256 -r "$archive" | cut -d ' ' -f1)" = "$checksum"
+
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            unzip -q "$archive"
+            test -f mutool.exe
+            binary=./didakt.exe
+          else
+            tar -xzf "$archive"
+            binary="./$package/didakt"
+          fi
+
+          version=$("$binary" --version)
+          echo "$version"
+          test "$version" = "didakt ${GITHUB_REF_NAME#v}"
+
+  verify-homebrew:
+    needs: verify-download
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Compare the public tap with the verified release
+        run: |
+          api=https://api.github.com/repos
+          curl -fsSL --retry 3 "$api/$GITHUB_REPOSITORY/releases/latest" -o release.json
+          curl -fsSL --retry 3 -H 'Accept: application/vnd.github.raw+json' \
+            "$api/hexaquarks/homebrew-tap/contents/Formula/didakt.rb" -o didakt.rb
+
+          latest=$(jq -er '.tag_name' release.json)
+          if [[ "$latest" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::GitHub Latest is $latest, expected $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+          # Compare the maintained formula as data. Never execute Ruby from the tap.
+          archive_block() {
+            local arch=$1 file="didakt-$2.tar.gz" digest
+            digest=$(jq -er --arg name "$file" '
+              .assets[] | select(.name == $name) | .digest
+              | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash
+            ' release.json)
+
+            echo "on_$arch do"
+            echo "url \"https://github.com/$GITHUB_REPOSITORY/releases/download/$latest/$file\""
+            echo "sha256 \"$digest\""
+            echo 'end'
+          }
+
+          {
+            echo 'class Didakt < Formula'
+            echo "version \"${latest#v}\""
+            echo 'depends_on "mupdf-tools"'
+
+            echo 'on_macos do'
+            archive_block arm aarch64-apple-darwin
+            archive_block intel x86_64-apple-darwin
+            echo 'end'
+
+            echo 'on_linux do'
+            echo 'depends_on "dbus"'
+            archive_block arm aarch64-unknown-linux-gnu
+            archive_block intel x86_64-unknown-linux-gnu
+            echo 'end'
+
+            echo 'def install'
+            echo 'bin.install "didakt"'
+            echo 'end'
+            echo 'end'
+          } > expected
+
+          sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; /^$/d; /^#/d; /^(desc|homepage|license) /d' didakt.rb > actual
+          if ! diff -u expected actual; then
+            echo "::error::Check the Didakt tap update for $latest. Rerun this job after the corrected PR merges."
+            exit 1
+          fi

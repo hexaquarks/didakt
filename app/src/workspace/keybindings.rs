@@ -10,7 +10,7 @@ pub(super) const OPEN_QUEUE_KEY: char = 'o';
 pub(super) const OPEN_QUEUE_HINT: &str = "o";
 pub(super) const ACTIONS_KEY: char = 'a';
 pub(super) const ACTIONS_HINT: &str = "a";
-pub(super) const EDITOR_ACTIONS_HINT: &str = "Ctrl-x a";
+pub(super) const EDITOR_ACTIONS_HINT: &str = "prefix+a";
 pub(super) const ABSTRACT_KEY: char = 'b';
 pub(super) const ABSTRACT_HINT: &str = "b";
 pub(super) const EXPORT_KEY: char = 'e';
@@ -18,17 +18,19 @@ pub(super) const EXPORT_HINT: &str = "e";
 pub(super) const ADD_PAPERS_KEY: char = '+';
 pub(super) const ADD_PAPERS_HINT: &str = "+";
 pub(super) const NOTES_RETRY_KEY: char = 'b';
-pub(super) const NOTES_RETRY_HINT: &str = "Ctrl-x b";
+pub(super) const NOTES_RETRY_HINT: &str = "prefix+b";
 pub(super) const INSERT_SOURCE_KEY: char = 'i';
-pub(super) const INSERT_SOURCE_HINT: &str = "Ctrl-x i";
+pub(super) const INSERT_SOURCE_HINT: &str = "prefix+i";
 pub(super) const NOTEBOOK_SOURCES_KEY: char = 'g';
-pub(super) const NOTEBOOK_SOURCES_HINT: &str = "Ctrl-x g";
+pub(super) const NOTEBOOK_SOURCES_HINT: &str = "prefix+g";
 pub(super) const EDITOR_RECOVERY_KEY: char = 'y';
-pub(super) const EDITOR_RECOVERY_HINT: &str = "Ctrl-x y";
+pub(super) const EDITOR_RECOVERY_HINT: &str = "prefix+y";
 pub(super) const SETTINGS_KEY: char = 's';
 pub(super) const KEYBINDINGS_KEY: char = '?';
 pub(super) const OPEN_NOTEBOOK_KEY: char = 'o';
-pub(super) const OPEN_NOTEBOOK_HINT: &str = "Ctrl-x o";
+pub(super) const OPEN_NOTEBOOK_HINT: &str = "prefix+o";
+
+pub(super) use super::prefix_key::PrefixKey;
 
 // Match Texo's tmux-style repeat window for uppercase resize commands.
 const RESIZE_REPEAT_WINDOW: Duration = Duration::from_millis(500);
@@ -46,10 +48,8 @@ pub(super) enum PrefixInput {
 }
 
 impl Prefix {
-    pub(super) const LABEL: &str = "Ctrl-x";
-
-    pub(super) fn handle(&mut self, event: KeyEvent) -> PrefixInput {
-        self.handle_at(event, Instant::now())
+    pub(super) fn handle(&mut self, event: KeyEvent, binding: PrefixKey) -> PrefixInput {
+        self.handle_at(event, binding, Instant::now())
     }
 
     pub(super) fn cancel(&mut self) {
@@ -57,7 +57,7 @@ impl Prefix {
         self.resize_repeat_until = None;
     }
 
-    fn handle_at(&mut self, event: KeyEvent, now: Instant) -> PrefixInput {
+    fn handle_at(&mut self, event: KeyEvent, binding: PrefixKey, now: Instant) -> PrefixInput {
         if event.kind == KeyEventKind::Release {
             return PrefixInput::Pending;
         }
@@ -82,7 +82,7 @@ impl Prefix {
             };
         }
 
-        if event.code == KeyCode::Char('x') && event.modifiers == KeyModifiers::CONTROL {
+        if binding.matches(event) && event.kind == KeyEventKind::Press {
             self.armed = true;
             self.resize_repeat_until = None;
             return PrefixInput::Pending;
@@ -108,4 +108,37 @@ impl Prefix {
 fn is_resize_key(event: KeyEvent) -> bool {
     matches!(event.code, KeyCode::Char('H' | 'J' | 'K' | 'L'))
         && (event.modifiers.is_empty() || event.modifiers == KeyModifiers::SHIFT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_cancel_disarms_shifted_resize_and_repeat() {
+        let mut prefix = Prefix::default();
+        let chord = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        let resize = KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT);
+        let now = Instant::now();
+
+        prefix.handle_at(chord, PrefixKey::record(chord), now);
+        assert!(matches!(
+            prefix.handle_at(resize, PrefixKey::record(chord), now),
+            PrefixInput::Action(KeyCode::Char('H'))
+        ));
+        assert!(matches!(
+            prefix.handle_at(resize, PrefixKey::record(chord), now),
+            PrefixInput::Action(_)
+        ));
+
+        prefix.cancel();
+        assert!(matches!(
+            prefix.handle_at(resize, PrefixKey::default(), now),
+            PrefixInput::Pass
+        ));
+
+        prefix.handle_at(chord, PrefixKey::record(chord), now);
+        prefix.cancel();
+        assert!(!prefix.armed);
+    }
 }

@@ -98,13 +98,13 @@
     };
 
     const commands = [
-        ['Ctrl-x A', 'About Didakt'],
-        ['Ctrl-x n', 'Browse'],
-        ['Ctrl-x r / Ctrl-x p', 'Library tree / PDF'],
-        ['prefix 0', 'Show or hide reader sidebar'],
-        ['Ctrl-x 1 / Ctrl-x 2 / Ctrl-x 3', 'AI Chat / Notes / Citations'],
-        ['Ctrl-x [ / Ctrl-x ]', 'Previous / next tab'],
-        ['Ctrl-x w', 'Close tab'],
+        ['Ctrl+x A', 'About Didakt'],
+        ['Ctrl+x n', 'Browse'],
+        ['Ctrl+x r / Ctrl+x p', 'Library tree / PDF'],
+        ['Ctrl+x 0', 'Show or hide reader sidebar'],
+        ['Ctrl+x 1 / Ctrl+x 2 / Ctrl+x 3', 'AI Chat / Notes / Citations'],
+        ['Ctrl+x [ / Ctrl+x ]', 'Previous / next tab'],
+        ['Ctrl+x w', 'Close tab'],
         ['j / k', 'Scroll down / up'],
         ['h / l', 'Previous / next page'],
         ['+ / -', 'Zoom in / out'],
@@ -120,8 +120,8 @@
         ['/', 'Find in the PDF or filter sections'],
         ['h / U', 'Highlight / underline selection'],
         ['c / u', 'Choose annotation color / remove annotation'],
-        ['Ctrl-x e', 'Explain page in chat or export a note'],
-        ['Ctrl-x f', 'Focus a page link in chat'],
+        ['Ctrl+x e', 'Explain page in chat or export a note'],
+        ['Ctrl+x f', 'Focus a page link in chat'],
         ['s', 'Save or remove paper'],
         ['a', 'Actions'],
         ['y', 'Cite paper'],
@@ -130,7 +130,12 @@
 
     let shortcutQuery = $state('');
     const matches = $derived.by(() => {
-        const terms = shortcutQuery.toLowerCase().trim().replaceAll('prefix', 'ctrl-x').split(/\s+/);
+        const terms = shortcutQuery
+            .toLowerCase()
+            .trim()
+            .replaceAll('ctrl-', 'ctrl+')
+            .replaceAll('prefix', 'ctrl+x')
+            .split(/\s+/);
         return commands.filter(([key, action]) => {
             const text = (key + ' ' + action).toLowerCase().replaceAll('prefix', 'ctrl-x');
             return terms.every((term) => text.includes(term));
