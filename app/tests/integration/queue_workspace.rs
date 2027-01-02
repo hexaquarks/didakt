@@ -937,6 +937,73 @@ fn narrow_up_next_counts_the_full_note_without_clipping_digits() {
 }
 
 #[test]
+fn saved_actions_finish_with_or_without_a_queue_entry_and_preserve_real_progress() {
+    for queued in [false, true] {
+        let profile = Profile::new();
+        let paper = if queued {
+            profile.save_and_queue("2611.34934", "Reading paper", 7, false)
+        } else {
+            profile.save("2611.34934", "Reading paper", 7, false)
+        };
+        let path = profile.library().join(format!("{}.json", paper.id));
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record["progress"] = serde_json::json!({"page_count": 9, "viewed": [2, 7]});
+        let before = serde_json::to_vec(&record).unwrap();
+        fs::write(&path, &before).unwrap();
+
+        let mut workspace = profile.workspace();
+        prefix(&mut workspace, 'p');
+        wait(&mut workspace, "22%");
+        if queued {
+            wait(&mut workspace, "o  Open queue");
+        }
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait(&mut workspace, "┌ Actions");
+        assert!(menu.contains("Finish"), "{menu}");
+        click(&mut workspace, &menu, "Finish", WIDTH, HEIGHT);
+        let saved = wait(&mut workspace, "100% ✓");
+        assert!(saved.contains("Resume p. 7"), "{saved}");
+
+        let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+        assert!(queue.is_finished(&paper.id));
+        assert!(queue.up_next().is_empty() && queue.reading().is_empty());
+        assert_eq!(fs::read(path).unwrap(), before);
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait(&mut workspace, "Add to queue");
+        assert!(!menu.contains("Finish"), "{menu}");
+        key(&mut workspace, KeyCode::Enter);
+        wait(&mut workspace, "o  Open queue");
+        wait(&mut workspace, "22%");
+    }
+}
+
+#[test]
+fn saved_finish_respects_an_entry_queued_elsewhere_while_actions_are_open() {
+    let profile = Profile::new();
+    let paper = profile.save("2611.34934", "Reading paper", 7, false);
+    let mut workspace = profile.workspace();
+    prefix(&mut workspace, 'p');
+    wait(&mut workspace, "Reading paper");
+    key(&mut workspace, KeyCode::Char('a'));
+    let menu = wait(&mut workspace, "Add to queue");
+    assert!(menu.contains("Finish"), "{menu}");
+    let store = ResearchStore::new(profile.library());
+    store
+        .apply_queue(QueueCommand::Add {
+            id: paper.id.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    click(&mut workspace, &menu, "Finish", WIDTH, HEIGHT);
+    wait(&mut workspace, "o  Open queue");
+    let queue = store.load_queue().unwrap();
+    assert_eq!(queue.up_next()[0].id, paper.id);
+    assert!(!queue.is_finished(&paper.id));
+}
+
+#[test]
 fn full_page_coverage_stays_active_after_undoing_finish() {
     let profile = Profile::new();
     let paper = profile.save_and_queue("2611.34934", "One page", 1, false);

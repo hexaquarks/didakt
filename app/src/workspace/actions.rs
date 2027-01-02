@@ -79,7 +79,7 @@ pub(super) enum Command {
     RetryOpened,
     MoveEarlier(bool),
     MoveLater(bool),
-    FinishReading,
+    FinishReading(Option<OffsetDateTime>),
     RemoveFromQueue,
     AddToProject { saved: bool },
     Project(ProjectOption),
@@ -127,7 +127,7 @@ impl Command {
             Self::RetryOpened => "Retry recording open",
             Self::MoveEarlier(_) => "Move earlier",
             Self::MoveLater(_) => "Move later",
-            Self::FinishReading => "Finish",
+            Self::FinishReading(_) => "Finish",
             Self::RemoveFromQueue => "Remove from queue",
             Self::AddToProject { saved: true } => "Add to project…",
             Self::AddToProject { saved: false } => "Bookmark & add to project…",
@@ -473,6 +473,12 @@ impl Workspace {
             let saved = self.dashboard.saved().position(&paper.id).is_some();
             commands.push(Command::AddToProject { saved });
         }
+        if matches!(source, Source::Saved) && paper.id.has_pdf() {
+            let queue = &self.dashboard.queue;
+            if !queue.is_finished(&paper.id) {
+                commands.push(Command::FinishReading(queue.active_since(&paper.id)));
+            }
+        }
 
         if self.has_notebook_target() {
             let capture = match source {
@@ -491,7 +497,7 @@ impl Workspace {
 
     fn library_and_queue_actions(&self, paper: &Paper, source: Source) -> Vec<Command> {
         let queue = &self.dashboard.queue;
-        if matches!(source, Source::ReadingQueue(_)) {
+        if let Source::ReadingQueue(since) = source {
             let mut commands = Vec::new();
             if queue.is_up_next(&paper.id) {
                 commands.push(Command::MoveEarlier(
@@ -501,7 +507,10 @@ impl Workspace {
                     queue.move_available(&paper.id, MoveDirection::Later),
                 ));
             }
-            commands.extend([Command::FinishReading, Command::RemoveFromQueue]);
+            commands.extend([
+                Command::FinishReading(Some(since)),
+                Command::RemoveFromQueue,
+            ]);
             return commands;
         }
 
@@ -712,7 +721,7 @@ impl Workspace {
                     MoveDirection::Later,
                 ));
             }
-            (Command::FinishReading, Source::ReadingQueue(since)) => {
+            (Command::FinishReading(since), Source::ReadingQueue(_) | Source::Saved) => {
                 self.dashboard
                     .queue_job(QueueJob::Finish(target.paper.id, since));
             }
