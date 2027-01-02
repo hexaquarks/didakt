@@ -31,7 +31,7 @@ jobs:
               def docs: . == "README.md" or test("^docs/.*[.]md$|^[.]agents/skills/(.*/)?SKILL[.]md$");
               def website: test("^(website/|app/assets/empty/|data/catalog/)") or
                 . == "Cargo.toml" or . == "LICENSE" or . == ".github/workflows/website.yml" or
-                . == "docs/assets/didakt-dark.svg";
+                . == ".github/workflows/ci.yml" or . == "docs/assets/didakt-dark.svg";
               "tests=\(any(.[]; docs | not))",
               "windows=\(any(.[]; (docs or startswith("website/") or startswith("docs/assets/")) | not))",
               "website=\(any(.[]; website))"
@@ -54,9 +54,6 @@ jobs:
   website:
     needs: paths
     if: needs.paths.outputs.website == 'true'
-    permissions:
-      contents: read
-      pull-requests: read
     uses: ./.github/workflows/website.yml
 
   required:
@@ -75,3 +72,67 @@ jobs:
               (.paths.outputs[$job] == "false" and .[$job].result == "skipped");
             .paths.result == "success" and passed("tests") and passed("windows") and passed("website")
           ' <<< "$RESULTS"
+
+  preview:
+    needs: website
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'hexaquarks/didakt' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      !startsWith(github.head_ref, 'dependabot/')
+    runs-on: ubuntu-24.04
+    environment: website-preview
+    permissions:
+      pull-requests: read
+
+    steps:
+      - name: Check that the PR is open and its branch has not moved
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          if jq -e --arg sha "$HEAD_SHA" '.state == "open" and .head.sha == $sha' <<< "$pr" > /dev/null; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Vercel builds the exact PR commit using the linked project's website root.
+      - name: Request a Vercel preview
+        if: steps.current.outputs.ready == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          : "${VERCEL_TOKEN:?}" "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}"
+
+          request=$(jq -n \
+            --arg project "$VERCEL_PROJECT_ID" \
+            --arg ref "$GITHUB_HEAD_REF" \
+            --arg sha "$HEAD_SHA" \
+            --argjson pr "$PR_NUMBER" \
+            '{
+              name: "didakt",
+              project: $project,
+              gitSource: {
+                type: "github",
+                org: "hexaquarks",
+                repo: "didakt",
+                ref: $ref,
+                sha: $sha,
+                prId: $pr
+              }
+            }')
+
+          curl --silent --show-error --fail --output /dev/null \
+            --header "Authorization: Bearer $VERCEL_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data "$request" \
+            "https://api.vercel.com/v13/deployments?teamId=$VERCEL_ORG_ID&forceNew=1"
