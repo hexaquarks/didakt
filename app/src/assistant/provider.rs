@@ -151,6 +151,9 @@ pub enum AssistantError {
     CopilotAccess,
     OllamaUnavailable,
     OllamaNoModels,
+    OpenCodeUnavailable,
+    OpenCodeNoModels,
+    OpenCodeSignIn,
 }
 
 impl fmt::Display for AssistantError {
@@ -255,6 +258,14 @@ impl fmt::Display for AssistantError {
             Self::OllamaNoModels => {
                 formatter.write_str("No compatible local Ollama models are installed.")
             }
+            Self::OpenCodeUnavailable => {
+                formatter.write_str("Cannot reach OpenCode. Start it with opencode, then retry.")
+            }
+            Self::OpenCodeNoModels => formatter
+                .write_str("OpenCode has no usable models. Connect a provider there, then retry."),
+            Self::OpenCodeSignIn => formatter.write_str(
+                "Sign in to this model's provider in OpenCode, or try another model with /model.",
+            ),
             Self::ProviderNetwork => formatter
                 .write_str("Could not reach the provider. Check your connection and retry."),
         }

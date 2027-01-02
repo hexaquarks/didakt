@@ -69,7 +69,7 @@ fn model_catalog(provider: Provider) -> &'static [(&'static str, &'static str)] 
         Provider::Gemini => gemini::MODELS,
         Provider::DeepSeek => deepseek::MODELS,
         Provider::Copilot => &[(super::copilot::AUTO, "Auto")],
-        Provider::Ollama | Provider::Disconnected => &[],
+        Provider::Ollama | Provider::OpenCode | Provider::Disconnected => &[],
     }
 }
 

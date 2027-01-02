@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 
 use ratatui::{
@@ -16,6 +17,8 @@ use super::{Command, LoginPrompt, ProviderDialog, Step};
 const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
 const ERROR_ROWS: u16 = 2;
+const MIN_ROWS_WITH_FILTER_HINT: u16 = 4;
+const ROW_MARKER_WIDTH: u16 = 3;
 const CURRENT_MODEL_SUFFIX: &str = " (current)";
 const FILE_WARNING: &str = concat!(
     "Secret Service is unavailable. Save your API key as unencrypted plaintext ",
@@ -53,6 +56,9 @@ impl ProviderDialog {
         {
             let message = Paragraph::new(prompt.as_str()).wrap(Wrap { trim: false });
             u16::try_from(message.line_count(inner_width.max(1))).unwrap_or(u16::MAX)
+        } else if self.step == Step::ChooseModel {
+            // Keep the frame in place while a filter shortens the list.
+            (self.models.len() + usize::from(self.filtering())) as u16
         } else {
             self.choices().len() as u16
         };
@@ -126,6 +132,8 @@ impl ProviderDialog {
             }
             Step::EnterKey if !self.key_rejected => &[("Enter", "Continue"), ("Esc", "Cancel")],
             Step::ChooseModel if self.models.is_empty() => &[("Enter", "Retry"), ("Esc", "Cancel")],
+            Step::ChooseModel if self.choices().is_empty() => &[("Esc", "Clear")],
+            Step::ChooseModel if self.filtering() => &[("Enter", "Select"), ("Esc", "Clear")],
             Step::ChooseProvider
             | Step::ChooseMethod
             | Step::ChooseModel
@@ -265,7 +273,9 @@ impl ProviderDialog {
             let rows = if self.saving_model() {
                 required
             } else {
-                required.saturating_add(self.models.len().saturating_sub(1) as u16)
+                required
+                    .saturating_add(self.models.len().saturating_sub(1) as u16)
+                    .saturating_add(u16::from(self.filtering()))
             };
             let height = available.min(rows.saturating_add(5));
             let area = Rect::new(chat.x, bottom - height, chat.width, height);
@@ -419,9 +429,29 @@ impl ProviderDialog {
         );
     }
 
+    fn draw_filter(&self, frame: &mut Frame, row: Rect) {
+        let (text, style) = match self.filter.as_deref() {
+            Some(filter) if !filter.is_empty() => (filter, theme::title(false)),
+            _ => ("Filter models", theme::muted()),
+        };
+        let line = Line::from(vec![
+            Span::styled(" / ", theme::focus_rail(self.filtering())),
+            Span::styled(fitted_name(text, row.width), style),
+        ]);
+        frame.render_widget(line, row);
+    }
+
     fn draw_choices(&self, frame: &mut Frame, body: Rect, model: &str) {
         let list = self.choice_area(body);
+        if list.y > body.y {
+            self.draw_filter(frame, Rect { height: 1, ..body });
+        }
+
         let choices = self.choices();
+        if choices.is_empty() && self.filtering() {
+            draw_text(frame, list, "   No matching models", theme::muted());
+        }
+
         let rows = ListRows::single_lines(choices.len(), list.height);
         let mut scroll = self.scroll.borrow_mut();
         let window = scroll.visible(&rows, Some(self.selected));
@@ -442,7 +472,11 @@ impl ProviderDialog {
 
         scroll.draw(frame, list, rows, window.start, true);
 
-        let feedback = Rect::new(body.x, list.bottom(), body.width, body.height - list.height);
+        let feedback = Rect {
+            y: list.bottom(),
+            height: body.bottom() - list.bottom(),
+            ..body
+        };
         let color = if self.empty_copilot_catalog {
             theme::ATTENTION
         } else {
@@ -476,6 +510,19 @@ impl ProviderDialog {
         !area.is_empty() && rows.body(area).width > 3
     }
 
+    // Invite filtering once the list overflows. In a short pane its rows go to the models.
+    fn filter_rows(&self, height: u16) -> u16 {
+        let visible = if self.filtering() {
+            height > 1
+        } else {
+            self.step == Step::ChooseModel
+                && height >= MIN_ROWS_WITH_FILTER_HINT
+                && self.models.len() > usize::from(height)
+        };
+
+        u16::from(visible)
+    }
+
     pub(super) fn choice_area(&self, body: Rect) -> Rect {
         if self.step == Step::ChooseModel && self.models.is_empty() {
             return Rect { height: 0, ..body };
@@ -489,13 +536,22 @@ impl ProviderDialog {
             height = height.min(self.methods().len() as u16);
         }
 
-        Rect { height, ..body }
+        let filter_rows = self.filter_rows(height);
+
+        Rect {
+            y: body.y + filter_rows,
+            height: height - filter_rows,
+            ..body
+        }
     }
 }
 
 fn model_row(label: &str, selected: bool, current: bool, width: u16) -> Line<'_> {
     let marker = if selected { " › " } else { "   " };
-    let mut line = Line::from(vec![Span::raw(marker), Span::raw(label)]);
+    let mut line = Line::from(vec![
+        Span::raw(marker),
+        Span::raw(fitted_name(label, width)),
+    ]);
     if current && line.width() + CURRENT_MODEL_SUFFIX.len() <= usize::from(width) {
         line.push_span(CURRENT_MODEL_SUFFIX);
     }
@@ -505,6 +561,18 @@ fn model_row(label: &str, selected: bool, current: bool, width: u16) -> Line<'_>
     } else {
         line.style(theme::dialog())
     }
+}
+
+// Long provider/model names differ at the end, so clip them from the start.
+fn fitted_name(name: &str, row_width: u16) -> Cow<'_, str> {
+    let width = usize::from(row_width.saturating_sub(ROW_MARKER_WIDTH));
+    let excess = name.chars().count().saturating_sub(width);
+    if excess == 0 {
+        return name.into();
+    }
+
+    let end: String = name.chars().skip(excess + 1).collect();
+    format!("…{end}").into()
 }
 
 fn provider_row(choice: &str, selected: bool) -> Line<'_> {
